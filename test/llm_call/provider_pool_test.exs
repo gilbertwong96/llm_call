@@ -101,6 +101,15 @@ defmodule LlmCall.ProviderPoolTest do
       pool: [count: 77]
   end
 
+  defmodule RevivePool do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.revive.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 5]
+  end
+
   defp own_pool(client) do
     client.http_opts[:name] || raise "client has no pool of its own: #{inspect(client.http_opts)}"
   end
@@ -354,6 +363,43 @@ defmodule LlmCall.ProviderPoolTest do
       {:ok, _} = Finch.start_link(name: name, pools: %{default: Application.h2_pool_opts()})
 
       assert Finch.Pool.Manager.get_pool_mod(name, origin) == :not_found
+    end
+
+    test "a client built after the pool is gone restores it" do
+      # The snapshot table records what was asked for, and it outlives the pool: a crash of
+      # the origin's pool, a supervisor restart, or a `downgrade/2` all remove the entry
+      # without going through this module. Trusting the snapshot alone meant the documented
+      # advice — "build a new client after a restart" — did nothing at all: the snapshot said
+      # "already registered", `start_pool/3` was skipped, and the origin had no pool until
+      # the whole application restarted.
+      instance = Application.h2_pool_name()
+      origin = Finch.Pool.new("https://api.revive.test")
+
+      _ = RevivePool.client(api_key: "k")
+      assert {_name, _mod} = Finch.Pool.Manager.get_pool_mod(instance, origin)
+
+      # The pool disappears the way a crash removes it. `stop_pool/2` returns as soon as
+      # `Supervisor.stop/1` does, so the registry entry can outlive the call — the same lag
+      # `downgrade/2` waits for.
+      :ok = Finch.stop_pool(instance, origin)
+
+      assert :ok = await_absent(instance, origin)
+      assert Finch.Pool.Manager.get_pool_mod(instance, origin) == :not_found
+
+      _ = RevivePool.client(api_key: "k")
+
+      assert {_name, _mod} = Finch.Pool.Manager.get_pool_mod(instance, origin),
+             "rebuilding the client left the origin without a pool"
+    end
+
+    defp await_absent(_instance, _origin, attempts \\ 50)
+    defp await_absent(_instance, _origin, 0), do: {:error, :still_present}
+
+    defp await_absent(instance, origin, attempts) do
+      case Finch.Pool.Manager.get_pool_mod(instance, origin) do
+        :not_found -> :ok
+        _present -> Process.sleep(2) && await_absent(instance, origin, attempts - 1)
+      end
     end
   end
 

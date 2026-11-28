@@ -71,9 +71,10 @@ defmodule LlmCall.Provider do
       client is built. They are not part of `config :llm_call, :pools`.
     * Therefore they **do not survive a restart of that Finch instance** — a supervisor
       restart, a redeploy, or `pool_max_idle_time` recycling. The entry goes back to the
-      instance's `:default`, which for `https://` means HTTP/2. Build a new client after a
-      restart, or keep the values in `config :llm_call, :pools` instead, which is read at
-      boot and does survive.
+      instance's `:default`, which for `https://` means HTTP/2. Building a new client
+      restores them: the registration is re-checked against the instance, so a snapshot that
+      outlived its pool is replaced rather than trusted. Keep the values in
+      `config :llm_call, :pools` instead if they must survive a restart of the application.
     * An origin is global, so **two providers on one origin share one pool** and must
       declare the same options. The **first** declaration is the one in force —
       `Finch.start_pool/3` leaves an existing entry alone — so a later one that disagrees
@@ -336,12 +337,46 @@ defmodule LlmCall.Provider do
     if claim(snapshot, declared) do
       start_claimed!(instance, origin, opts, snapshot)
     else
-      case registered(snapshot) do
-        {:ok, ^declared} -> :ok
-        {:ok, _different} -> warn_conflict(instance, origin)
-        :unregistered -> :ok
+      reconcile(instance, origin, snapshot, declared, opts)
+    end
+  end
+
+  # The snapshot records what this library asked Finch for, and a pool can disappear without
+  # going through it: a supervisor restart, a crash of the pool's own supervisor, or
+  # `LlmCall.Protocol.downgrade/2`. A snapshot alone therefore does not prove the pool is
+  # there, and trusting it meant the documented "build a new client after a restart" did
+  # nothing — the entry stayed missing and that origin had no pool until the application
+  # restarted.
+  defp reconcile(instance, origin, snapshot, declared, opts) do
+    if pool_present?(instance, origin) do
+      check_snapshot(instance, origin, snapshot, declared)
+    else
+      # The snapshot outlived the pool. It is stale, so it is replaced rather than honoured.
+      release(snapshot)
+
+      if claim(snapshot, declared) do
+        start_claimed!(instance, origin, opts, snapshot)
+      else
+        # Another process rebuilt the entry between the release and the claim. It won with
+        # its own options, so whether this declaration is in effect depends on what it
+        # wrote — the same comparison as the path above, not a silent `:ok`.
+        check_snapshot(instance, origin, snapshot, declared)
       end
     end
+  end
+
+  # The pool is there, so the only question is whether this declaration is the one that
+  # configured it. Agreeing is silent; disagreeing is the one case worth a warning.
+  defp check_snapshot(instance, origin, snapshot, declared) do
+    case registered(snapshot) do
+      {:ok, ^declared} -> :ok
+      {:ok, _different} -> warn_conflict(instance, origin)
+      :unregistered -> :ok
+    end
+  end
+
+  defp pool_present?(instance, origin) do
+    Finch.Pool.Manager.get_pool_mod(instance, origin) != :not_found
   end
 
   defp start_claimed!(instance, origin, opts, snapshot) do
