@@ -3,15 +3,16 @@ defmodule LlmCall.ApplicationTest do
 
   alias LlmCall.Application
 
-  test "the default pool is not started twice" do
+  test "both pools are already started, so nothing is started twice" do
     assert Application.default_children() == []
-    assert Process.whereis(LlmCall.Finch) != nil
+    assert Process.whereis(LlmCall.Finch.HTTP1) != nil
+    assert Process.whereis(LlmCall.Finch.HTTP2) != nil
   end
 
-  test "an unclaimed name gets a Finch child" do
-    assert Application.default_children(LlmCall.UnclaimedTestPool) == [
-             {Finch, name: LlmCall.UnclaimedTestPool}
-           ]
+  test "an unclaimed name gets a Finch child with the HTTP/2 default pool" do
+    assert {Finch, opts} = Application.default_children(LlmCall.UnclaimedTestPool)
+    assert opts[:name] == LlmCall.UnclaimedTestPool
+    assert opts[:pools][:default] == Application.h2_pool_opts()
   end
 
   test "a claimed name is left alone" do

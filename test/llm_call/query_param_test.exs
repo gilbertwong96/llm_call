@@ -20,7 +20,8 @@ defmodule LlmCall.QueryParamTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [chat: LlmCall.Dialect.Gemini.GenerateContent]
+      codecs: [chat: LlmCall.Dialect.Gemini.GenerateContent],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   setup do
@@ -30,7 +31,16 @@ defmodule LlmCall.QueryParamTest do
   end
 
   defp client(opts \\ []) do
-    QueryProvider.client(Keyword.merge([api_key: "k", base_url: TestHTTP.url()], opts))
+    QueryProvider.client(
+      Keyword.merge(
+        [
+          api_key: "k",
+          base_url: TestHTTP.url(),
+          http_opts: [name: LlmCall.TestProvider.Finch]
+        ],
+        opts
+      )
+    )
   end
 
   defp request do

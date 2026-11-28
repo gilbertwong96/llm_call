@@ -44,12 +44,16 @@ defmodule LlmCall.HTTP2Test do
       # `protocols: [:http2]` is what Finch sees. Asserted on the child spec rather than on
       # a started pool: a `:http2`-only pool cannot talk to an HTTP/1 test server, so
       # starting one here would only prove the test server's limitation.
-      Elixir.Application.put_env(:llm_call, :pools, %{default: [size: 4, protocols: [:http2]]})
+      Elixir.Application.put_env(:llm_call, :pools, %{
+        LlmCall.Finch.HTTP2 => [size: 4, protocols: [:http2]]
+      })
+
       on_exit(fn -> Elixir.Application.delete_env(:llm_call, :pools) end)
 
-      assert [{Finch, opts}] = LlmCall.Application.default_children(LlmCall.H2ConfigTestPool)
-      assert opts[:pools] == %{default: [size: 4, protocols: [:http2]]}
-      assert opts[:pools][:default][:protocols] == [:http2]
+      opts = LlmCall.Application.resolved_pool_opts(LlmCall.Finch.HTTP2)
+      assert opts[:protocols] == [:http2]
+      assert opts[:size] == 4
+      assert opts[:http2][:ping_interval] == LlmCall.Application.default_ping_interval()
     end
 
     test "an HTTP/1-only server is a typed transport error, not a hang or a crash" do

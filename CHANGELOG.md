@@ -6,13 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Breaking changes
+
+- **Two pools, chosen by scheme.** `LlmCall.Finch.HTTP2` (`count: 1`, keep-alive PING)
+  serves `https://`; `LlmCall.Finch.HTTP1` (`size: 50`) serves `http://`. That is what
+  curl does, and it makes `http://localhost:11434` work with no configuration while
+  `https://api.openai.com` gets a multiplexing connection. `LlmCall.Finch` — one
+  HTTP/1 pool — is gone.
+- A provider may choose with `pool: :http1 | :http2 | <Finch pool options>`. The
+  declared options are the base and any Finch key overrides it. `http_opts:
+  [name: MyPool]` still wins, so a host that supervises its own pool keeps it.
+- `config :llm_call, :pools` now keys on the pool name — `LlmCall.Finch.HTTP1` or
+  `LlmCall.Finch.HTTP2` — and merges onto the library's shape instead of replacing it.
+  A key that names neither is an error, because it would start a pool nobody calls.
+
 ### Added
 
 - `config :llm_call, :pools` sizes the default Finch pool. The map is handed to
   `Finch.start_link/1` unchanged, so `:size`, `:count`, `:protocols`, `:conn_opts`
   and per-origin keys all work, and it is read at boot so `config/runtime.exs` can
-  set it. Unset, the pool is exactly Finch's default — this library has no opinion
-  about how much capacity a deployment needs.
+  set it. Unset, the pool is HTTP/2 as described under breaking changes; how much
+  capacity a deployment needs is still not something this library guesses.
+- `LlmCall.Application.h2_pool_opts/0`, `h1_pool_opts/0`, `pool_opts_for/1`,
+  `pool_name_for/1` and `resolved_pool_opts/1` expose the two shapes this library
+  considers right for its traffic and how a configuration resolves, so a host can
+  inspect them instead of copying numbers.
+- `LlmCall.Protocol.downgrade/2` registers an HTTP/1 pool for one origin at runtime.
+  A TLS host that turns out to speak HTTP/1 only cannot be detected without a failed
+  request — Finch reports `:pool_not_available` after `:pool_timeout` — so the
+  correction is explicit, once per origin, and not a library-side retry.
 
 ### Fixed
 

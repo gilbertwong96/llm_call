@@ -23,7 +23,14 @@ defmodule LlmCall.SigV4ProviderTest do
 
   defp client(opts \\ []) do
     TestSigV4Provider.client(
-      Keyword.merge([base_url: TestHTTP.url(), credentials: @credentials], opts)
+      Keyword.merge(
+        [
+          base_url: TestHTTP.url(),
+          credentials: @credentials,
+          http_opts: [name: LlmCall.TestProvider.Finch]
+        ],
+        opts
+      )
     )
   end
 

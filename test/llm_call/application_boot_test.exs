@@ -52,7 +52,7 @@ defmodule LlmCall.ApplicationBootTest do
   end
 
   test "a bad :pools entry is an error tuple carrying the message, not a :bad_return" do
-    message = assert_boot_error(%{default: %{size: 200}})
+    message = assert_boot_error(%{LlmCall.Finch.HTTP1 => %{size: 200}})
     assert message =~ "must be a keyword list of Finch pool options"
   end
 
@@ -71,12 +71,12 @@ defmodule LlmCall.ApplicationBootTest do
     # `NimbleOptions.ValidationError` (not an `ArgumentError`), and arrived as
     # `{:failed_to_start_child, LlmCall.Finch, ...}` with the reason three levels down.
     for {label, pools} <- [
-          {"size: 0", %{default: [size: 0]}},
-          {"count: -1", %{default: [count: -1]}},
-          {"unknown key", %{default: [nope: 1]}},
-          {"bad protocols", %{default: [protocols: [:http3]]}},
-          {"atom destination", %{LlmCall.NotADestination => [size: 2]}},
-          {"bad url", %{"not a url" => [size: 2]}}
+          {"size: 0", %{LlmCall.Finch.HTTP1 => [size: 0]}},
+          {"count: -1", %{LlmCall.Finch.HTTP1 => [count: -1]}},
+          {"unknown key", %{LlmCall.Finch.HTTP1 => [nope: 1]}},
+          {"bad protocols", %{LlmCall.Finch.HTTP1 => [protocols: [:http3]]}},
+          {"unknown pool name", %{LlmCall.NotAPool => [size: 2]}},
+          {"not a keyword list", %{LlmCall.Finch.HTTP1 => %{size: 2}}}
         ] do
       message = assert_boot_error(pools)
       assert message =~ "config :llm_call, :pools", "#{label}: message should name the key"
@@ -84,8 +84,9 @@ defmodule LlmCall.ApplicationBootTest do
   end
 
   test "a valid configuration starts the application" do
-    assert {:ok, _} = boot_with(%{default: [size: 4]})
-    assert Process.whereis(LlmCall.Finch) != nil
+    assert {:ok, _} = boot_with(%{LlmCall.Finch.HTTP1 => [size: 4]})
+    assert Process.whereis(LlmCall.Finch.HTTP1) != nil
+    assert Process.whereis(LlmCall.Finch.HTTP2) != nil
     assert Process.whereis(LlmCall.Supervisor) != nil
   end
 end

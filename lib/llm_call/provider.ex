@@ -138,18 +138,25 @@ defmodule LlmCall.Provider do
       |> base_config(declaration)
       |> put_json(json_option(opts, declaration))
 
-    %Client{
+    http_opts =
+      resolve(:http_opts, opts, declaration, [])
+      |> validate_http_opts!()
+      |> put_pool(base_url, declaration)
+
+    client = %Client{
       provider: provider,
       codecs: Map.new(declaration.codecs),
       base_url: base_url,
       headers: headers(declaration, opts),
       query: Map.merge(url_query, query(opts, declaration)),
-      http_opts: resolve(:http_opts, opts, declaration, []) |> validate_http_opts!(),
+      http_opts: http_opts,
       timeout: resolve(:timeout, opts, declaration, @default_timeout) |> validate_timeout!(),
       config: config,
       signer: signer(declaration.auth, opts),
       credentials: credentials(declaration.auth, opts)
     }
+
+    client
   end
 
   defp signer({:sigv4, opts}, client_opts) do
@@ -238,6 +245,81 @@ defmodule LlmCall.Provider do
 
   @http_option_keys [:name, :pool_timeout, :request_timeout, :pool_strategy]
   @http_timeout_keys [:pool_timeout, :request_timeout]
+
+  # The provider's `pool:` decides which pool serves this client, unless the caller named
+  # one (`http_opts: [name: ...]`), which always wins: it is the most specific statement of
+  # intent, and a host that supervises its own pool must not have it replaced.
+  defp put_pool(http_opts, base_url, declaration) do
+    if Keyword.has_key?(http_opts, :name) do
+      http_opts
+    else
+      Keyword.put(http_opts, :name, pool_name(base_url, declaration[:pool]))
+    end
+  end
+
+  defp pool_name(base_url, nil), do: LlmCall.Application.pool_name_for(base_url)
+  defp pool_name(_base_url, :http1), do: LlmCall.Application.h1_pool_name()
+  defp pool_name(_base_url, :http2), do: LlmCall.Application.h2_pool_name()
+
+  defp pool_name(_base_url, opts) when is_list(opts) do
+    name = :"llm_call_pool_#{:erlang.phash2({opts, :erlang.unique_integer()})}"
+    :ok = start_pool!(name, opts)
+    name
+  end
+
+  # A pool built from the declaration's own options is not one of the two shared ones, so
+  # it has to be started. The library's shape is the base and the declaration's keys win.
+  @doc false
+  @spec start_pool!(atom(), keyword()) :: :ok
+  def start_pool!(name, opts) do
+    unless Process.whereis(name) do
+      {:ok, _} =
+        Finch.start_link(
+          name: name,
+          pools: %{
+            default:
+              opts
+              |> then(fn o ->
+                if Keyword.has_key?(o, :protocols),
+                  do: o,
+                  else: Keyword.put(o, :protocols, [:http1])
+              end)
+          }
+        )
+    end
+
+    :ok
+  end
+
+  # `pool:` is either a protocol (`:http1` / `:http2`) or Finch's own pool options. Both are
+  # checked at compile time where possible, so a typo is a compile error rather than a pool
+  # that starts with the wrong shape.
+  defp validate_pool_declaration!(nil), do: nil
+  defp validate_pool_declaration!(protocol) when protocol in [:http1, :http2], do: protocol
+
+  defp validate_pool_declaration!(opts) when is_list(opts) do
+    unless Keyword.keyword?(opts) do
+      raise ArgumentError,
+            "provider option :pool must be :http1, :http2, or a keyword list of Finch pool " <>
+              "options, got: #{inspect(opts)}"
+    end
+
+    case Finch.cast_pool_opts(opts) do
+      {:ok, _validated} ->
+        opts
+
+      {:error, error} ->
+        raise ArgumentError,
+              "provider option :pool is not a valid pool configuration: " <>
+                Exception.message(error)
+    end
+  end
+
+  defp validate_pool_declaration!(other) do
+    raise ArgumentError,
+          "provider option :pool must be :http1, :http2, or a keyword list of Finch pool " <>
+            "options, got: #{inspect(other)}"
+  end
 
   defp validate_http_opts!(opts) do
     unless Keyword.keyword?(opts) do
@@ -541,6 +623,7 @@ defmodule LlmCall.Provider do
 
     base_url = required_literal!(opts, :base_url, __CALLER__)
     headers = literal!(opts, :headers, __CALLER__, []) || []
+    pool = literal!(opts, :pool, __CALLER__, nil) |> validate_pool_declaration!()
     http_opts = literal!(opts, :http_opts, __CALLER__, nil)
     timeout = literal!(opts, :timeout, __CALLER__, nil)
     auth = literal!(opts, :auth, __CALLER__, :none)
@@ -575,6 +658,7 @@ defmodule LlmCall.Provider do
       headers: headers,
       query: query,
       http_opts: http_opts,
+      pool: pool,
       timeout: timeout,
       json_library: json_library
     }

@@ -96,7 +96,8 @@ defmodule LlmCall.StreamTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [chat: NoDecodeErrorCodec]
+      codecs: [chat: NoDecodeErrorCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defmodule RaisingCodec do
@@ -126,7 +127,8 @@ defmodule LlmCall.StreamTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [chat: RaisingCodec]
+      codecs: [chat: RaisingCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   setup do
@@ -135,8 +137,16 @@ defmodule LlmCall.StreamTest do
     :ok
   end
 
+  # The suite's server is plaintext HTTP/1, so the client has to name an HTTP/1 pool; the
+  # provider's own `base_url` is `https://` and would otherwise pass the build-time check
+  # while the override silently broke it.
   defp client(opts \\ []) do
-    StreamingProvider.client(Keyword.merge([base_url: TestHTTP.url()], opts))
+    StreamingProvider.client(
+      Keyword.merge(
+        [base_url: TestHTTP.url(), http_opts: [name: LlmCall.TestProvider.Finch]],
+        opts
+      )
+    )
   end
 
   defp request do
@@ -315,7 +325,9 @@ defmodule LlmCall.StreamTest do
       {:data, sse(~s({"choices":[{"index":0,"delta":{"content":"Hel"}}]}))}
     ])
 
-    chat = ChatProvider.client(base_url: TestHTTP.url())
+    chat =
+      ChatProvider.client(base_url: TestHTTP.url(), http_opts: [name: LlmCall.TestProvider.Finch])
+
     assert {:ok, stream} = LlmCall.stream(chat, request())
     exception = assert_raise HTTP.Error, fn -> Enum.to_list(stream) end
 
@@ -440,7 +452,12 @@ defmodule LlmCall.StreamTest do
       {:data, sse(~s({"text":"x"}))}
     ])
 
-    client = RaisingProvider.client(base_url: TestHTTP.url())
+    client =
+      RaisingProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request())
 
     exception = assert_raise HTTP.Error, fn -> Enum.to_list(stream) end
@@ -451,7 +468,11 @@ defmodule LlmCall.StreamTest do
   test "a codec without decode_error is a validation error before the request" do
     TestHTTP.put_events([{:status, 500}, {:data, ~s({"error":{"message":"bad"}})}])
 
-    client = NoDecodeErrorProvider.client(base_url: TestHTTP.url())
+    client =
+      NoDecodeErrorProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
     assert {:error, %Error{kind: :validation, message: message}} =
              LlmCall.stream(client, request())

@@ -57,7 +57,13 @@ defmodule LlmCall.TransportReasonTest do
     on_exit(&TestHTTP.stop/0)
     TestHTTP.put_response({:ok, %{status: 503, headers: [], body: ""}})
 
-    client = LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     encoded = %LlmCall.EncodedRequest{method: :get, path: "/asset"}
 
     assert {:error, %Error{kind: :transport, status: 503, reason: nil}} =
@@ -69,7 +75,12 @@ defmodule LlmCall.TransportReasonTest do
     on_exit(&TestHTTP.stop/0)
     TestHTTP.put_response({:ok, %{status: 401, headers: [], body: ~s({"error":{"message":"x"}})}})
 
-    client = LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
     assert {:error, %Error{kind: :provider, status: 401, reason: nil}} =
              LlmCall.complete(client, request())

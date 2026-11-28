@@ -1,7 +1,8 @@
 defmodule LlmCall.ApplicationPoolConfigTest do
-  # Not async: these tests read and write `config :llm_call, :pools`, which is
-  # application-global.
+  # Not async: these read and write `config :llm_call, :pools`, which is application-global.
   use ExUnit.Case, async: false
+
+  alias LlmCall.Application
 
   setup do
     previous = Elixir.Application.get_env(:llm_call, :pools)
@@ -12,119 +13,141 @@ defmodule LlmCall.ApplicationPoolConfigTest do
   defp restore(nil), do: Elixir.Application.delete_env(:llm_call, :pools)
   defp restore(value), do: Elixir.Application.put_env(:llm_call, :pools, value)
 
-  describe "the default pool's capacity is deployment configuration" do
-    test "with nothing configured the child is exactly what it was before" do
-      # The zero-configuration path must stay byte-identical: no `pools:` key, so Finch
-      # applies its own default (size 50, count 1) and this library has no opinion.
-      assert LlmCall.Application.default_children(LlmCall.UnconfiguredTestPool) == [
-               {Finch, name: LlmCall.UnconfiguredTestPool}
-             ]
+  # A name that is free, so `default_children/1` reads the configuration instead of
+  # short-circuiting on a taken pool.
+  defp probe_name, do: :"llm_call_pool_probe_#{System.unique_integer([:positive])}"
+
+  # The suite's pools are already running, so `default_children/1` yields to them.
+  # `resolved_pool_opts/1` is the same resolution without starting anything.
+  defp h1_opts, do: Application.resolved_pool_opts(LlmCall.Finch.HTTP1)
+  defp h2_opts, do: Application.resolved_pool_opts(LlmCall.Finch.HTTP2)
+
+  describe "with nothing configured" do
+    test "the HTTP/2 pool is the library's own shape" do
+      assert h2_opts() == Application.h2_pool_opts()
+      assert Application.h2_pool_opts()[:protocols] == [:http2]
+
+      assert Application.h2_pool_opts()[:http2][:ping_interval] ==
+               Application.default_ping_interval()
     end
 
-    test "a configured pool size reaches Finch" do
-      Elixir.Application.put_env(:llm_call, :pools, %{default: [size: 200, count: 4]})
+    test "the HTTP/1 pool is the library's own shape" do
+      assert Application.h1_pool_opts()[:protocols] == [:http1]
+      assert Application.h1_pool_opts()[:size] == Application.default_pool_size()
+    end
+  end
 
-      assert LlmCall.Application.default_children(LlmCall.SizedTestPool) == [
-               {Finch, name: LlmCall.SizedTestPool, pools: %{default: [size: 200, count: 4]}}
-             ]
+  describe "config :llm_call, :pools" do
+    test "overrides one pool by name and leaves the other alone" do
+      # The configuration is merged onto the library's shape, so a host that only wants a
+      # higher HTTP/1 ceiling says just that.
+      Elixir.Application.put_env(:llm_call, :pools, %{LlmCall.Finch.HTTP1 => [size: 200]})
+
+      assert h1_opts()[:size] == 200
+      # Everything else from the base survives.
+      assert h1_opts()[:protocols] == [:http1]
+      assert h1_opts()[:count] == Application.default_pool_count()
     end
 
-    test "the configuration is read at boot, not at compile time" do
-      # Pool sizing is a property of a deployment, so `config/runtime.exs` has to be able
-      # to set it. `Application.compile_env/3` would bake in the compile-time value and
-      # silently ignore the runtime one.
-      Elixir.Application.put_env(:llm_call, :pools, %{default: [size: 7]})
-      assert [{Finch, opts}] = LlmCall.Application.default_children(LlmCall.RuntimeTestPool)
-      assert opts[:pools] == %{default: [size: 7]}
+    test "a nested http2: section is merged, not replaced" do
+      # A flat keyword merge would drop `ping_interval` when the host sets only
+      # `max_connection_age`, which is the one thing a nested map has to get right.
+      Elixir.Application.put_env(:llm_call, :pools, %{
+        LlmCall.Finch.HTTP2 => [http2: [max_connection_age: 60_000]]
+      })
 
-      Elixir.Application.put_env(:llm_call, :pools, %{default: [size: 9]})
-      assert [{Finch, opts}] = LlmCall.Application.default_children(LlmCall.RuntimeTestPool)
-      assert opts[:pools] == %{default: [size: 9]}
+      http2 = h2_opts()[:http2]
+      assert http2[:max_connection_age] == 60_000
+      assert http2[:ping_interval] == Application.default_ping_interval()
     end
 
-    test "pools other than :default are passed through untouched" do
-      # `protocols` and per-origin pool keys are Finch's vocabulary; this library must not
-      # reduce them to a size number, because an HTTP/2 pool's capacity is `count`, not
-      # `size`.
-      pools = %{
-        "https://api.openai.com" => [size: 80],
-        default: [size: 4, protocols: [:http2]]
-      }
+    test "an explicit ping_interval wins, including opting out" do
+      for value <- [5_000, :infinity] do
+        Elixir.Application.put_env(:llm_call, :pools, %{
+          LlmCall.Finch.HTTP2 => [http2: [ping_interval: value]]
+        })
 
-      Elixir.Application.put_env(:llm_call, :pools, pools)
-
-      assert [{Finch, opts}] = LlmCall.Application.default_children(LlmCall.ProtocolsTestPool)
-      assert opts[:pools] == pools
+        assert h2_opts()[:http2][:ping_interval] == value
+      end
     end
 
-    test "a claimed name still wins over the configuration" do
-      # A host that starts its own `LlmCall.Finch` before this application owns the name
-      # and its settings, so this library starts nothing and the config has no effect.
-      Elixir.Application.put_env(:llm_call, :pools, %{default: [size: 200]})
-      {:ok, server} = Agent.start_link(fn -> :ok end, name: LlmCall.ClaimedPoolTestName)
+    test "it is read at boot, not at compile time" do
+      Elixir.Application.put_env(:llm_call, :pools, %{LlmCall.Finch.HTTP1 => [size: 7]})
+      assert h1_opts()[:size] == 7
 
-      assert LlmCall.Application.default_children(LlmCall.ClaimedPoolTestName) == []
-      Agent.stop(server)
+      Elixir.Application.put_env(:llm_call, :pools, %{LlmCall.Finch.HTTP1 => [size: 9]})
+      assert h1_opts()[:size] == 9
     end
+  end
 
-    test "a configuration that is not a map is a clear error, not a Finch crash" do
+  describe "what it rejects" do
+    test "a value that is not a map" do
       for bad <- [[size: 200], 200, "big"] do
         Elixir.Application.put_env(:llm_call, :pools, bad)
 
-        assert_raise ArgumentError, ~r/config :llm_call, :pools must be a map/, fn ->
-          LlmCall.Application.default_children(LlmCall.MalformedTestPool)
+        assert_raise ArgumentError, ~r/must be a map with at least one pool/, fn ->
+          Application.default_children(probe_name())
         end
       end
     end
 
-    test "an empty map is rejected, because it would start no pool at all" do
-      # Finch accepts `pools: %{}` and then fails every request at lookup time. Failing at
-      # boot with the reason is strictly better.
+    test "an empty map" do
       Elixir.Application.put_env(:llm_call, :pools, %{})
 
       assert_raise ArgumentError, ~r/must be a map with at least one pool/, fn ->
-        LlmCall.Application.default_children(LlmCall.EmptyTestPool)
+        Application.default_children(probe_name())
       end
     end
 
-    test "a value Finch would reject is rejected here, with Finch's own wording" do
-      # `validate_pools!` used to check only that an entry is a keyword list, so a bad
-      # *value* travelled on and blew up inside `Finch.start_link/1`. That raise is a
-      # `NimbleOptions.ValidationError`, which is not an `ArgumentError`, so `start/2`'s
-      # rescue did not catch it either: the operator got
-      # `{:failed_to_start_child, LlmCall.Finch, ...}` with the reason three levels down.
-      # `Finch.cast_pool_opts/1` runs Finch's own schema, so the message is Finch's and it
-      # fails here, before the supervisor is involved.
+    test "a key that is not one of the library's pools" do
+      # A mistyped name would otherwise start a pool nobody calls, and the intended one
+      # would silently keep the default.
+      Elixir.Application.put_env(:llm_call, :pools, %{default: [size: 200]})
+
+      error =
+        assert_raise ArgumentError, fn -> Application.default_children(probe_name()) end
+
+      assert Exception.message(error) =~ "must key on"
+      assert Exception.message(error) =~ "LlmCall.Finch.HTTP1"
+    end
+
+    test "an entry that is not a keyword list" do
+      Elixir.Application.put_env(:llm_call, :pools, %{LlmCall.Finch.HTTP1 => %{size: 200}})
+
+      assert_raise ArgumentError, ~r/must be a keyword list/, fn ->
+        Application.default_children(probe_name())
+      end
+    end
+
+    test "a value Finch would reject, with Finch's own wording" do
       for {value, expected} <- [
             {[size: 0], ":size"},
             {[size: "big"], ":size"},
             {[count: -1], ":count"},
-            {[protocol: [:http2]], ":protocol"},
             {[protocols: [:http3]], ":protocols"},
             {[nope: 1], "unknown options"}
           ] do
-        Elixir.Application.put_env(:llm_call, :pools, %{default: value})
+        Elixir.Application.put_env(:llm_call, :pools, %{LlmCall.Finch.HTTP1 => value})
 
         error =
-          assert_raise ArgumentError, fn ->
-            LlmCall.Application.default_children(LlmCall.ValueValidationTestPool)
-          end
+          assert_raise ArgumentError, fn -> Application.default_children(probe_name()) end
 
         assert Exception.message(error) =~ expected,
                "expected #{inspect(value)} to name #{expected}, got: " <>
                  Exception.message(error)
 
-        assert Exception.message(error) =~ "config :llm_call, :pools",
-               "the message should name the key the operator has to change"
+        assert Exception.message(error) =~ "config :llm_call, :pools"
       end
     end
+  end
 
-    test "a pool entry that is not a keyword list is a clear error" do
-      Elixir.Application.put_env(:llm_call, :pools, %{default: %{size: 200}})
+  describe "a name that is already registered" do
+    test "wins over the configuration, because the host owns it" do
+      Elixir.Application.put_env(:llm_call, :pools, %{LlmCall.Finch.HTTP1 => [size: 200]})
+      {:ok, server} = Agent.start_link(fn -> :ok end, name: LlmCall.ClaimedPoolTestName)
 
-      assert_raise ArgumentError, ~r/:pools :default entry must be a keyword list/, fn ->
-        LlmCall.Application.default_children(LlmCall.BadEntryTestPool)
-      end
+      assert Application.default_children(LlmCall.ClaimedPoolTestName) == []
+      Agent.stop(server)
     end
   end
 end

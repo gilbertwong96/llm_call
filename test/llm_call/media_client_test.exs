@@ -11,7 +11,12 @@ defmodule LlmCall.MediaClientTest do
     :ok
   end
 
-  defp client, do: TestMediaProvider.client(base_url: TestHTTP.url())
+  defp client,
+    do:
+      TestMediaProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
   defp request(overrides \\ []) do
     struct(%Media.Request{modality: :image, model: "fake-1", prompt: "a cat"}, overrides)

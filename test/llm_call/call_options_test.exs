@@ -12,7 +12,11 @@ defmodule LlmCall.CallOptionsTest do
   end
 
   defp client do
-    LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+    LlmCall.TestProvider.client(
+      api_key: "k",
+      base_url: TestHTTP.url(),
+      http_opts: [name: LlmCall.TestProvider.Finch]
+    )
   end
 
   defp request do

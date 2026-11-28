@@ -46,7 +46,8 @@ defmodule LlmCall.CodecReturnShapeTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [chat: BadDecodeCodec]
+      codecs: [chat: BadDecodeCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defmodule BadEncodeProvider do
@@ -55,7 +56,8 @@ defmodule LlmCall.CodecReturnShapeTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [chat: BadEncodeCodec]
+      codecs: [chat: BadEncodeCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defmodule BadSubmitProvider do
@@ -64,7 +66,8 @@ defmodule LlmCall.CodecReturnShapeTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [images: BadSubmitCodec]
+      codecs: [images: BadSubmitCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   setup do
@@ -83,7 +86,11 @@ defmodule LlmCall.CodecReturnShapeTest do
   end
 
   test "complete/3 rejects a decode_response return outside the contract" do
-    client = BadDecodeProvider.client(base_url: TestHTTP.url())
+    client =
+      BadDecodeProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
     assert {:error, %Error{kind: :invalid_response, message: message}} =
              LlmCall.complete(client, request())
@@ -92,7 +99,11 @@ defmodule LlmCall.CodecReturnShapeTest do
   end
 
   test "complete/3 rejects an encode_request return outside the contract" do
-    client = BadEncodeProvider.client(base_url: TestHTTP.url())
+    client =
+      BadEncodeProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
     assert {:error, %Error{kind: :validation, message: message}} =
              LlmCall.complete(client, request())
@@ -102,7 +113,11 @@ defmodule LlmCall.CodecReturnShapeTest do
   end
 
   test "generate/3 rejects an encode_submit return outside the contract" do
-    client = BadSubmitProvider.client(base_url: TestHTTP.url())
+    client =
+      BadSubmitProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
     assert {:error, %Error{kind: :validation, message: message}} =
              LlmCall.generate(client, media_request(), codec: :images)
@@ -112,7 +127,12 @@ defmodule LlmCall.CodecReturnShapeTest do
   end
 
   test "poll/3 rejects a decode_operation return outside the contract" do
-    client = BadSubmitProvider.client(base_url: TestHTTP.url())
+    client =
+      BadSubmitProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     encoded = %EncodedRequest{method: :get, path: "/poll"}
 
     assert {:error, %Error{kind: :invalid_response, message: message}} =

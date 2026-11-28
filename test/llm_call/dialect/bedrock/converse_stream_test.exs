@@ -23,7 +23,8 @@ defmodule LlmCall.Dialect.Bedrock.ConverseStreamTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [chat: Converse]
+      codecs: [chat: LlmCall.Dialect.Bedrock.Converse],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defp request do
@@ -264,7 +265,9 @@ defmodule LlmCall.Dialect.Bedrock.ConverseStreamTest do
       {:data, Frames.frame(:metadata)}
     ])
 
-    client = Provider.client(base_url: TestHTTP.url())
+    client =
+      Provider.client(base_url: TestHTTP.url(), http_opts: [name: LlmCall.TestProvider.Finch])
+
     assert {:ok, stream} = LlmCall.stream(client, request())
 
     assert [

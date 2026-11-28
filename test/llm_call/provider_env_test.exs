@@ -23,16 +23,32 @@ defmodule LlmCall.ProviderEnvTest do
     :ok
   end
 
+  defmodule NoPoolProvider do
+    @moduledoc "A provider that declares no pool, so the configured default applies."
+
+    use LlmCall.Provider,
+      base_url: "https://api.example.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake]
+  end
+
   test "config :llm_call, :http_opts applies when the provider declares none" do
     Application.put_env(:llm_call, :http_opts, pool_timeout: 999)
 
-    assert %Client{http_opts: [pool_timeout: 999]} = LlmCall.TestProvider.client(api_key: "k")
+    # `TestProvider` declares its own pool, so a provider with no `http_opts` is needed to
+    # observe the application-wide default winning.
+    client = NoPoolProvider.client(api_key: "k")
+    assert client.http_opts[:pool_timeout] == 999
   end
 
   test "a provider declaration wins over config :llm_call, :http_opts" do
     Application.put_env(:llm_call, :http_opts, pool_timeout: 999)
 
-    assert %Client{http_opts: [pool_timeout: 1]} = DeclaringProvider.client([])
+    # Every client now carries a `:name` — the pool its provider is served by — so the
+    # declaration's values are asserted on the keys it set.
+    client = DeclaringProvider.client([])
+    assert client.http_opts[:pool_timeout] == 1
+    assert client.http_opts[:name] == LlmCall.Application.h2_pool_name()
   end
 
   test "config :llm_call, :timeout applies when the provider declares none" do
@@ -48,6 +64,9 @@ defmodule LlmCall.ProviderEnvTest do
   end
 
   test "the built-in defaults apply when nothing is configured" do
-    assert %Client{http_opts: [], timeout: 60_000} = LlmCall.TestProvider.client(api_key: "k")
+    client = NoPoolProvider.client(api_key: "k")
+    # `NoPoolProvider` is `https://`, so the scheme gives it the HTTP/2 pool.
+    assert client.http_opts[:name] == LlmCall.Application.h2_pool_name()
+    assert client.timeout == 60_000
   end
 end

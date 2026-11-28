@@ -34,7 +34,8 @@ defmodule LlmCall.ApiTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [chat: EncodeOnly]
+      codecs: [chat: EncodeOnly],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defmodule SubmitOnly do
@@ -53,7 +54,8 @@ defmodule LlmCall.ApiTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :none,
-      codecs: [images: SubmitOnly]
+      codecs: [images: SubmitOnly],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defp request do

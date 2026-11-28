@@ -8,7 +8,13 @@ defmodule LlmCall.HTTPTest do
   setup do
     TestHTTP.start()
     on_exit(&TestHTTP.stop/0)
-    :ok
+
+    # These tests build an `HTTP.Request` directly, so they bypass
+    # `LlmCall.Provider.build/2` — the place that gives a plaintext origin an HTTP/1 pool.
+    # The suite's test server speaks HTTP/1 text, so it needs that pool explicitly.
+    name = :"llm_call_http_h1_#{System.unique_integer([:positive])}"
+    start_supervised!({Finch, name: name, pools: %{default: LlmCall.Application.h1_pool_opts()}})
+    {:ok, h1_pool: name}
   end
 
   describe "build_url/3" do
@@ -59,7 +65,7 @@ defmodule LlmCall.HTTPTest do
     end
   end
 
-  test "request/2 returns status, headers and body" do
+  test "request/2 returns status, headers and body", %{h1_pool: pool} do
     TestHTTP.put_response(
       {:ok,
        %{
@@ -77,7 +83,9 @@ defmodule LlmCall.HTTPTest do
         5_000
       )
 
-    assert {:ok, %{status: 200, headers: headers, body: body}} = HTTP.request(request)
+    assert {:ok, %{status: 200, headers: headers, body: body}} =
+             HTTP.request(request, name: pool)
+
     assert body == ~s({"ok":true})
     assert {"content-type", "application/json"} in headers
   end
@@ -138,25 +146,25 @@ defmodule LlmCall.HTTPTest do
     end
   end
 
-  test "stream/4 delivers the status before any data" do
+  test "stream/4 delivers the status before any data", %{h1_pool: pool} do
     TestHTTP.put_events([{:status, 200}, {:data, "data: one\n\n"}])
 
     request = Request.post(TestHTTP.url() <> "/v1/x", [], "{}", 5_000)
 
     assert {:ok, events} =
-             HTTP.stream(request, [], fn event, acc -> {:cont, [event | acc]} end, [])
+             HTTP.stream(request, [], fn event, acc -> {:cont, [event | acc]} end, name: pool)
 
     assert [{:status, 200} | _rest] = Enum.reverse(events)
     assert Enum.any?(events, &match?({:data, "data: one\n\n"}, &1))
   end
 
-  test "a non-2xx status is reported on the stream" do
+  test "a non-2xx status is reported on the stream", %{h1_pool: pool} do
     TestHTTP.put_events([{:status, 401}, {:data, ~s({"error":{"message":"nope"}})}])
 
     request = Request.post(TestHTTP.url() <> "/v1/x", [], "{}", 5_000)
 
     assert {:ok, events} =
-             HTTP.stream(request, [], fn event, acc -> {:cont, [event | acc]} end, [])
+             HTTP.stream(request, [], fn event, acc -> {:cont, [event | acc]} end, name: pool)
 
     assert {:status, 401} in events
   end

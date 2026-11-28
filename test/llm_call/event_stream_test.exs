@@ -256,7 +256,8 @@ defmodule LlmCall.EventStream.FramedStreamTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :bearer,
-      codecs: [chat: FramedCodec]
+      codecs: [chat: FramedCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   setup do
@@ -272,7 +273,13 @@ defmodule LlmCall.EventStream.FramedStreamTest do
     }
   end
 
-  defp client, do: FramedProvider.client(api_key: "k", base_url: TestHTTP.url())
+  defp client,
+    do:
+      FramedProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
   test "a codec that declares a binary framing streams through LlmCall.stream/3" do
     TestHTTP.put_events([
@@ -330,7 +337,12 @@ defmodule LlmCall.EventStream.FramedStreamTest do
   end
 
   test "a codec that declares no framing streams SSE" do
-    client = LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
 
     assert {:ok, %LlmCall.Stream{framing: LlmCall.SSE} = stream} =
              LlmCall.stream(client, request())

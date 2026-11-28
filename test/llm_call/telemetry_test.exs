@@ -94,7 +94,8 @@ defmodule LlmCall.TelemetryTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :bearer,
-      codecs: [chat: UsageCodec]
+      codecs: [chat: UsageCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defmodule RaisingProvider do
@@ -103,7 +104,8 @@ defmodule LlmCall.TelemetryTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :bearer,
-      codecs: [chat: RaisingCodec]
+      codecs: [chat: RaisingCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   defmodule SkeletonCodec do
@@ -167,7 +169,8 @@ defmodule LlmCall.TelemetryTest do
     use LlmCall.Provider,
       base_url: "http://127.0.0.1:1",
       auth: :bearer,
-      codecs: [chat: SkeletonCodec]
+      codecs: [chat: SkeletonCodec],
+      http_opts: [name: LlmCall.TestProvider.Finch]
   end
 
   setup do
@@ -214,7 +217,13 @@ defmodule LlmCall.TelemetryTest do
       {:ok, %{status: 200, headers: [], body: ~s({"usage":{"in":11,"out":3,"total":14}})}}
     )
 
-    client = UsageProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      UsageProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, _response} = LlmCall.complete(client, request(model))
 
     assert [
@@ -241,7 +250,13 @@ defmodule LlmCall.TelemetryTest do
     attach(model)
     TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"usage":{"in":11}})}})
 
-    client = UsageProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      UsageProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, _response} = LlmCall.complete(client, request(model))
 
     {[:llm_call, :request, :stop], measurements, _metadata} = List.last(emitted())
@@ -264,7 +279,13 @@ defmodule LlmCall.TelemetryTest do
        }}
     )
 
-    client = UsageProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      UsageProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:error, %Error{kind: :provider}} = LlmCall.complete(client, request(model))
 
     assert [
@@ -291,7 +312,13 @@ defmodule LlmCall.TelemetryTest do
     attach(model)
     TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"usage":{"in":1}})}})
 
-    client = UsageProvider.client(api_key: "sk-must-not-appear", base_url: TestHTTP.url())
+    client =
+      UsageProvider.client(
+        api_key: "sk-must-not-appear",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, _response} = LlmCall.complete(client, request(model))
 
     emitted_metadata = emitted() |> Enum.map(&elem(&1, 2))
@@ -307,7 +334,13 @@ defmodule LlmCall.TelemetryTest do
     model = "telemetry-raise"
     attach(model)
 
-    client = RaisingProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      RaisingProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     TestHTTP.put_response({:ok, %{status: 200, headers: [], body: "{}"}})
 
     assert_raise RuntimeError, "decode failed", fn -> LlmCall.complete(client, request(model)) end
@@ -333,7 +366,13 @@ defmodule LlmCall.TelemetryTest do
       {:data, sse("[DONE]")}
     ])
 
-    client = LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request(model))
 
     # `[DONE]` is the second delta's stop: two deltas plus the codec's finishing event.
@@ -367,7 +406,13 @@ defmodule LlmCall.TelemetryTest do
       {:data, sse("[DONE]")}
     ])
 
-    client = SkeletonProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      SkeletonProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request(model))
     assert [_, _] = Enum.to_list(stream)
 
@@ -392,7 +437,13 @@ defmodule LlmCall.TelemetryTest do
       {:data, sse("[DONE]")}
     ])
 
-    client = SkeletonProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      SkeletonProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request(model))
     assert [_] = Enum.to_list(stream)
 
@@ -411,7 +462,13 @@ defmodule LlmCall.TelemetryTest do
       {:data, sse(~s({"delta":"b"}))}
     ])
 
-    client = LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request(model))
 
     assert [_first] = Enum.take(stream, 1)
@@ -431,7 +488,13 @@ defmodule LlmCall.TelemetryTest do
     model = "telemetry-unreduced"
     attach(model)
 
-    client = LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, _stream} = LlmCall.stream(client, request(model))
 
     assert emitted() == []
@@ -442,7 +505,14 @@ defmodule LlmCall.TelemetryTest do
     attach(model)
 
     TestHTTP.put_events([{:status, 200}, {:data, sse("{not json")}])
-    client = LlmCall.TestProvider.client(api_key: "k", base_url: TestHTTP.url())
+
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request(model))
 
     assert_raise LlmCall.HTTP.Error, fn -> Enum.to_list(stream) end

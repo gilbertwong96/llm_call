@@ -316,23 +316,35 @@ override them without touching the compiled default. An explicit
 not the whole call, so a large response on a slow link can outlive it. Add
 `http_opts: [request_timeout: ...]` when you want a wall-clock cap.
 
-### Pool size
+### The default pool
 
-The default pool is Finch's default: `size: 50`, `count: 1`, `protocols:
-[:http1]`. An HTTP/1 pool does not multiplex, so **50 is a hard ceiling on
-concurrent requests per origin** — and an LLM call holds its connection for
-seconds. Size it for your deployment:
+**The default pool is HTTP/2**: `count: 1`, `protocols: [:http2]`, plus a 30 s
+keep-alive PING. Every provider this library targets answers over h2, and it is the
+only protocol where one connection multiplexes — `count: 1` carries as many
+concurrent requests as the server's `max_concurrent_streams`, where an HTTP/1 pool
+of `size: 1` serialises them.
+
+`size` is ignored on HTTP/2. If you want an HTTP/1 pool instead — a self-hosted
+gateway, an internal service — say so:
 
 ```elixir
 # config/runtime.exs
+config :llm_call, pools: %{default: LlmCall.Application.h1_pool_opts()}
+```
+
+An HTTP/1 pool has no multiplexing, so **`size: 50` is a hard ceiling on concurrent
+requests per origin** — and an LLM call holds its connection for seconds. Size it
+for your deployment:
+
+```elixir
 config :llm_call,
-  pools: %{default: [size: 200, count: 4]}
+  pools: %{default: [size: 200, count: 4, protocols: [:http1]]}
 ```
 
 The map is handed to `Finch.start_link/1` unchanged, so `:protocols`, `:conn_opts`,
 per-origin keys and the `:http2` settings all work. It is read at boot, not at
-compile time. On HTTP/2 `:size` is ignored and capacity is `:count` connections
-multiplexing streams — which is why this is a map and not one number.
+compile time — which is why this is a map and not one number: the two protocols
+count differently.
 
 On an HTTP/1 pool, when every connection is checked out a request queues for
 `:pool_timeout` (Finch's default: 5 s) and then fails with `reason: :pool_timeout`,
@@ -380,6 +392,88 @@ compatibility setting, not an HTTP/2 one.
 
 [A `DeepSeek` example](https://github.com/gilbertwong96/llm_call/blob/main/examples/deepseek.ex)
 runs this way: an OpenAI-compatible endpoint that answers over HTTP/2.
+
+### Plaintext base URLs, and choosing a protocol
+
+The library starts two pools and routes by scheme, which is what curl does:
+
+| `base_url` | pool | why |
+| --- | --- | --- |
+| `https://` | `LlmCall.Finch.HTTP2` | ALPN negotiates h2; one connection multiplexes |
+| `http://` | `LlmCall.Finch.HTTP1` | no ALPN, so HTTP/2 would be h2c prior knowledge |
+
+So `http://localhost:11434` (Ollama) and `https://api.openai.com` both work with no
+configuration. The split matters because HTTP/2 over plaintext sends `PRI *
+HTTP/2.0` to a server that is speaking HTTP/1 text.
+
+A provider can override the choice with `pool:`, and any Finch pool option is
+accepted — the library's shape is the base and your keys win:
+
+```elixir
+use LlmCall.Provider,
+  base_url: "http://localhost:11434",
+  auth: :none,
+  codecs: [chat: LlmCall.Dialect.OpenAI.Chat],
+  pool: :http1                                   # or :http2
+
+use LlmCall.Provider,
+  base_url: "https://api.example.com",
+  auth: :bearer,
+  codecs: [chat: LlmCall.Dialect.OpenAI.Chat],
+  pool: [count: 4, http2: [ping_interval: 10_000]]
+```
+
+`http_opts: [name: MyPool]` still wins over all of it: a host that supervises its
+own pool keeps it.
+
+One case cannot be detected: `https://` against a host whose ALPN offers only
+`http/1.1`. Finch fixes a pool's module when it starts, so there is no
+per-connection negotiation; the request fails with `reason: :pool_not_available`
+after `:pool_timeout`. `LlmCall.Protocol.downgrade/2` registers an HTTP/1 pool for
+that origin, once, when you know a backend is like that.
+
+### Settings that suit streaming
+
+An LLM call is not a REST call: the response is a stream that starts after the model
+thinks, gaps between tokens are normal, and a conversation sends one request every
+few seconds to a few minutes. Four Finch settings matter, and this library changes
+exactly one of them.
+
+**What it sets.** An HTTP/2 pool gets `http2: [ping_interval: 30_000]` unless you say
+otherwise. An HTTP/2 pool is a single long-lived connection, so a load balancer or a
+NAT that drops it without a RST leaves a corpse that the next request discovers.
+Finch sends the PING only once the connection has been idle that long, and a write
+onto a dead socket moves the pool to `:disconnected`, so it reconnects *before* a
+request lands on it. An HTTP/1 pool is left alone: Finch already reconnects on a
+stale connection, which is why this is an HTTP/2-only default. Opt out with
+`http2: [ping_interval: :infinity]`; the value is exposed as
+`LlmCall.Application.default_ping_interval/0`.
+
+**What it already sets.** `timeout:` defaults to 60 s and is Finch's
+`:receive_timeout` — the gap allowed **between** body chunks, not the whole call.
+That is what keeps a long stream alive: a 40-token-per-second answer is fine under
+it, and a provider that stalls for a minute is an error. Finch's own default is
+15 s, which is short for a model that is thinking. Raise it for slow reasoning
+models; it is per-chunk, so a large value does not by itself let a call run forever.
+
+**What you should set.**
+
+  * `http_opts: [request_timeout: ...]` for a wall-clock ceiling on a whole call.
+    Finch defaults it to `:infinity`, so without it a stream that keeps trickling
+    bytes never ends. A streaming call's bound is `request_timeout` plus one
+    `timeout` on an HTTP/1 pool, and `request_timeout` itself on HTTP/2.
+  * `http2: [max_connection_age: ...]` with
+    `http2: [max_connection_age_jitter: ...]` if your backend rotates DNS behind a
+    load balancer (Kubernetes headless services). Finch drains the connection and
+    reconnects with a fresh lookup; the jitter stops every shard draining at once.
+  * `conn_max_idle_time:` if your infrastructure closes idle sockets faster than
+    Finch notices. It is not usually necessary — Finch detects a closed connection
+    and reconnects rather than failing the request — but it avoids paying for the
+    detection on every burst after a quiet period.
+
+**What is left at Finch's default on purpose.** `size`/`count`: capacity is a
+deployment's business, not a library's (see [Pool size](#pool-size)).
+`size`, `count` and `protocols` interplay is documented there.
 
 ## Telemetry
 

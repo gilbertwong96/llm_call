@@ -8,7 +8,8 @@ defmodule LlmCall.ToolsTest.OpenAIProvider do
   use LlmCall.Provider,
     base_url: "http://127.0.0.1:1",
     auth: :none,
-    codecs: [chat: LlmCall.Dialect.OpenAI.Chat]
+    codecs: [chat: LlmCall.Dialect.OpenAI.Chat],
+    http_opts: [name: LlmCall.TestProvider.Finch]
 end
 
 defmodule LlmCall.ToolsTest do
@@ -280,6 +281,7 @@ defmodule LlmCall.ToolsTest do
       provider: LlmCall.TestProvider,
       codecs: %{chat: LlmCall.Dialect.Anthropic.Messages},
       base_url: "http://127.0.0.1:1",
+      http_opts: [name: LlmCall.TestProvider.Finch],
       config: %LlmCall.Config{}
     }
 

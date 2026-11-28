@@ -11,8 +11,28 @@ defmodule LlmCall.ClientTest do
     :ok
   end
 
+  # The suite's server is plaintext HTTP/1, so the client must name an HTTP/1 pool; a test
+  # that overrides `http_opts` has to keep the `:name` key or it is asking for the default
+  # HTTP/2 pool, which cannot serve `http://`.
   defp client(opts \\ []) do
-    TestProvider.client(Keyword.merge([api_key: "secret", base_url: TestHTTP.url()], opts))
+    defaults = [
+      api_key: "secret",
+      base_url: TestHTTP.url(),
+      http_opts: [name: LlmCall.TestProvider.Finch]
+    ]
+
+    merged = Keyword.merge(defaults, opts)
+
+    merged =
+      case {defaults[:http_opts], opts[:http_opts]} do
+        {[name: name], override} when is_list(override) ->
+          Keyword.put(merged, :http_opts, Keyword.put_new(override, :name, name))
+
+        _other ->
+          merged
+      end
+
+    TestProvider.client(merged)
   end
 
   defp request(overrides \\ []) do
@@ -253,8 +273,12 @@ defmodule LlmCall.ClientTest do
       assert_raise ArgumentError, ~r/:http_opts/, fn -> client(http_opts: opts) end
     end
 
-    assert %Client{http_opts: [request_timeout: 5_000, pool_timeout: 1_000]} =
+    assert %Client{http_opts: http_opts} =
              client(http_opts: [request_timeout: 5_000, pool_timeout: 1_000])
+
+    # The helper adds the suite's pool name; the values under test are unchanged.
+    assert http_opts[:request_timeout] == 5_000
+    assert http_opts[:pool_timeout] == 1_000
 
     for strategy <- [
           nil,
@@ -264,8 +288,10 @@ defmodule LlmCall.ClientTest do
           &Enum.random/1,
           {&Enum.at/2, 0}
         ] do
-      assert %Client{http_opts: [pool_strategy: ^strategy]} =
+      assert %Client{http_opts: http_opts} =
                client(http_opts: [pool_strategy: strategy])
+
+      assert http_opts[:pool_strategy] == strategy
     end
   end
 
@@ -299,7 +325,13 @@ defmodule LlmCall.ClientTest do
   test "the documented example base URL composes the real endpoint" do
     TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"text":"pong"})}})
 
-    client = LlmCall.Examples.OpenAI.client(api_key: "k", base_url: TestHTTP.url())
+    client =
+      LlmCall.Examples.OpenAI.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     {:ok, encoded} = LlmCall.encode(LlmCall.Dialect.OpenAI.Chat, request())
 
     assert {:ok, _response} = LlmCall.execute(client, encoded)
@@ -607,7 +639,8 @@ defmodule LlmCall.ClientTest do
       LlmCall.Examples.OpenAI.client(
         api_key: "k",
         base_url: TestHTTP.url(),
-        headers: [{"Content-Type", "text/plain"}]
+        headers: [{"Content-Type", "text/plain"}],
+        http_opts: [name: LlmCall.TestProvider.Finch]
       )
 
     {:ok, encoded} = LlmCall.encode(LlmCall.Dialect.OpenAI.Chat, request())

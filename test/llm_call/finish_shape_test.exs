@@ -89,7 +89,13 @@ defmodule LlmCall.FinishShapeTest do
 
   test "a finish_stream that returns an unsupported shape raises HTTP.Error" do
     TestHTTP.put_events([{:status, 200}])
-    client = BadFinishProvider.client(base_url: TestHTTP.url())
+
+    client =
+      BadFinishProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request())
 
     exception = assert_raise LlmCall.HTTP.Error, fn -> Enum.to_list(stream) end
@@ -98,7 +104,13 @@ defmodule LlmCall.FinishShapeTest do
 
   test "a decode_stream_event that returns an unsupported shape raises HTTP.Error" do
     TestHTTP.put_events([{:status, 200}, {:data, "data: {}\n\n"}])
-    client = BadDecodeProvider.client(base_url: TestHTTP.url())
+
+    client =
+      BadDecodeProvider.client(
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
     assert {:ok, stream} = LlmCall.stream(client, request())
 
     exception = assert_raise LlmCall.HTTP.Error, fn -> Enum.to_list(stream) end
