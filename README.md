@@ -363,8 +363,10 @@ miss, so list `:default` explicitly when you are relying on it.
 
 An HTTP/2 pool multiplexes: `count: 1` carries as many concurrent requests as the
 server's `max_concurrent_streams`, where an HTTP/1 pool of `size: 1` serialises
-them. Measured against a host that answers h2, eight concurrent calls took 1350 ms
-over HTTP/1 and 193 ms over a single HTTP/2 connection.
+them. Measured against a host that answers h2, eight concurrent calls took
+1040–1081 ms over HTTP/1 (one at a time) and 142–160 ms over a single HTTP/2
+connection. The numbers are wall time for unauthenticated requests — the payload is
+a `401` — so they measure the transport, not the provider.
 
 A saturated or unusable HTTP/2 connection is reported with Finch's own reasons
 (`:disconnected`, `:connection_closed`, `:pool_not_available`,
