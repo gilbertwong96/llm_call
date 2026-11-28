@@ -9,7 +9,8 @@ defmodule LlmCall.Error do
   connection-level failures a new attempt can fix (`:timeout`, `:closed`,
   `:econnrefused`, `:econnreset`, `:etimedout`, `:epipe`, `:ehostunreach`,
   `:enetunreach`, `:nxdomain`, a `{:tls_alert, _}`, a re-established WebSocket
-  lane, and `:pool_timeout`) are retryable; everything else is not. The client takes the union, because a provider that
+  lane, `:pool_timeout`, and Finch's HTTP/2 connection reasons listed under
+  `reason`) are retryable; everything else is not. The client takes the union, because a provider that
   introduces a new code — or a proxy that answers with its own body — must not
   turn a `429` into "do not retry". `kind` says where the error came from. A codec
   produces `:validation`, `:invalid_response` or `:provider`, and the client
@@ -48,6 +49,10 @@ defmodule LlmCall.Error do
   client sets it. Match on it instead of the message. The library produces:
 
     * `{:unknown_pool, name}` — the configured Finch pool is not running;
+    * `:disconnected`, `:connection_closed`, `:pool_not_available`,
+      `:connection_process_went_down`, `:could_not_connect`, `:connection_dead`,
+      `:connection_not_ready` — Finch's HTTP/2 vocabulary for a connection that is
+      not usable right now. All are retryable;
     * `:pool_timeout` — an HTTP/1 pool was saturated: every connection was checked
       out for longer than the request's `:pool_timeout`, so the request was never
       sent. Raising the pool's `size`/`count`, or that timeout, is the fix. This is
@@ -125,6 +130,23 @@ defmodule LlmCall.Error do
     :nxdomain
   ]
 
+  # The reasons Finch's HTTP/2 pool reports when its single connection is not usable. They
+  # are a different vocabulary from the `:econn*` atoms Mint returns on HTTP/1, and missing
+  # them meant every one was classified permanent — the opposite of what they mean. Finch's
+  # own documentation says of `:connection_not_ready` that "callers should retry", and the
+  # rest are the same fact: the connection dropped, has not been established yet, or its
+  # process restarted. `:read_only` and `:unprocessed` are deliberately absent — the first
+  # is a one-way connection and the second a request rejected before it was sent.
+  @http2_transient_reasons [
+    :disconnected,
+    :connection_closed,
+    :pool_not_available,
+    :connection_process_went_down,
+    :could_not_connect,
+    :connection_dead,
+    :connection_not_ready
+  ]
+
   # Finch answers an exhausted HTTP/1 pool by reraise/2ing a sentence, not by returning a
   # tagged reason, so this text is all that survives into the error. The caller's request
   # was never sent and the provider never saw it: this is local overload, which is the one
@@ -147,6 +169,7 @@ defmodule LlmCall.Error do
   end
 
   defp transient?(reason) when reason in @transient_reasons, do: true
+  defp transient?(reason) when reason in @http2_transient_reasons, do: true
   defp transient?(:pool_timeout), do: true
   defp transient?({:tls_alert, _alert}), do: true
   # A dropped lane is re-established by a new request; a lane that could not be routed

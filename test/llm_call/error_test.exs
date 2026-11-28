@@ -130,6 +130,34 @@ defmodule LlmCall.ErrorTest do
       %{listen: listen, port: port}
     end
 
+    test "an HTTP/2 connection failure is worth another attempt" do
+      # These are the reasons Finch's HTTP/2 pool reports. None of them reached
+      # `@transient_reasons`, so all were classified permanent — while a dropped or
+      # not-yet-established connection is exactly what a new attempt fixes. Finch says the
+      # same about `:connection_not_ready` in its own docs ("callers should retry").
+      for reason <- [
+            :disconnected,
+            :connection_closed,
+            :pool_not_available,
+            :connection_process_went_down,
+            :could_not_connect,
+            :connection_dead
+          ] do
+        assert %Error{kind: :transport, reason: ^reason, retryable?: true} =
+                 Error.from_transport(%Finch.Error{reason: reason}),
+               "#{inspect(reason)} should be retryable"
+      end
+    end
+
+    test "a reason that says the request itself is wrong is still permanent" do
+      # `:read_only` is a one-way connection and `:unprocessed` means the request was
+      # rejected before being sent; neither gets better by repeating it.
+      for reason <- [:read_only, :unprocessed] do
+        assert %Error{kind: :transport, retryable?: false} =
+                 Error.from_transport(%Finch.Error{reason: reason})
+      end
+    end
+
     test "an exception that is not a pool checkout stays opaque" do
       assert %Error{kind: :transport, reason: :exception, retryable?: false} =
                Error.from_transport({:exception, "transport error: boom"})
