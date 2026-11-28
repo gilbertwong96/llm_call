@@ -49,6 +49,13 @@ defmodule LlmCall.Application do
   @impl true
   def start(_type, _args) do
     Supervisor.start_link(default_children(), strategy: :one_for_one, name: LlmCall.Supervisor)
+  rescue
+    # `default_children/0` validates `config :llm_call, :pools` and raises on a bad shape.
+    # A raise here is reported by `Application.ensure_all_started/1` as
+    # `{:bad_return, ...}` with the reason buried in a stacktrace, so the message this
+    # library wrote would reach nobody. Returning it keeps the message.
+    # reach:disable-next-line bare_rescue -- the exception is returned, not swallowed
+    error in ArgumentError -> {:error, error}
   end
 
   @doc false
