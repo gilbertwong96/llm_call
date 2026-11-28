@@ -110,6 +110,15 @@ defmodule LlmCall.ProviderPoolTest do
       pool: [count: 5]
   end
 
+  defmodule ConditionalPool do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.conditional.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 3]
+  end
+
   defp own_pool(client) do
     client.http_opts[:name] || raise "client has no pool of its own: #{inspect(client.http_opts)}"
   end
@@ -257,10 +266,10 @@ defmodule LlmCall.ProviderPoolTest do
   end
 
   describe "two providers on one origin" do
-    test "the second declaration warns that it replaced the first" do
-      # `pool:` registers a per-origin entry, and an origin is global: the second provider
-      # pointed at the same host silently rewrote the first one's configuration. Building a
-      # client must not be a way to change what another module already decided.
+    test "the second declaration warns that its options do not apply" do
+      # `pool:` registers a per-origin entry, and an origin is global: a second provider
+      # pointed at the same host does not get its own configuration. Building a client must
+      # not be a way to change what another module already decided.
       log =
         ExUnit.CaptureLog.capture_log(fn ->
           assert ShatedOriginA.client(api_key: "k").http_opts[:name] ==
@@ -272,9 +281,13 @@ defmodule LlmCall.ProviderPoolTest do
 
       assert log =~ "already has a pool"
       assert log =~ "https://api.shared.test"
-      # `Finch.start_pool/3` returns `:ok` without touching an existing pool, so the FIRST
-      # declaration is the one in force. Saying "replaced" would describe the opposite.
-      assert log =~ "first"
+      assert log =~ "did not configure"
+      assert log =~ "do not apply"
+      # The warning used to blame "the first declaration" specifically. That is true of two
+      # providers declaring in sequence, but not after `Protocol.downgrade/2` replaced the
+      # pool — so the message now says what is observed (this declaration did not configure
+      # it) instead of naming a cause it cannot know.
+      refute log =~ "Finch keeps the first"
       refute log =~ "being replaced"
     end
 
@@ -400,6 +413,33 @@ defmodule LlmCall.ProviderPoolTest do
         :not_found -> :ok
         _present -> Process.sleep(2) && await_absent(instance, origin, attempts - 1)
       end
+    end
+
+    test "a stale snapshot is cleared, so a later build re-registers instead of trusting it" do
+      # The stale path has to delete the old snapshot before claiming, or the claim fails and
+      # the origin keeps a record for a pool that is not there.
+      #
+      # What this does *not* pin is the delete being conditional (`release_if/2` rather than a
+      # blind `:ets.delete/2`). That difference is only observable when another process writes
+      # a new snapshot between this process reading the old one and deleting it, which is a few
+      # instructions wide and cannot be forced from a test. The conditional form is there so
+      # that window cannot leave the table describing options that were never applied; a
+      # revert to the blind delete passes this test.
+      instance = Application.h2_pool_name()
+      origin = Finch.Pool.new("https://api.conditional.test")
+      snapshot = {instance, Finch.Pool.to_name(origin)}
+
+      _ = ConditionalPool.client(api_key: "k")
+      assert [_entry] = :ets.lookup(LlmCall.Provider.pool_snapshots_table(), snapshot)
+
+      :ok = Finch.stop_pool(instance, origin)
+      assert :ok = await_absent(instance, origin)
+
+      # Rebuilding finds the snapshot stale, clears it and registers again.
+      _ = ConditionalPool.client(api_key: "k")
+
+      assert {_name, _mod} = Finch.Pool.Manager.get_pool_mod(instance, origin)
+      assert [_entry] = :ets.lookup(LlmCall.Provider.pool_snapshots_table(), snapshot)
     end
   end
 

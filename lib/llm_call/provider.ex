@@ -78,7 +78,9 @@ defmodule LlmCall.Provider do
     * An origin is global, so **two providers on one origin share one pool** and must
       declare the same options. The **first** declaration is the one in force —
       `Finch.start_pool/3` leaves an existing entry alone — so a later one that disagrees
-      applies nothing and logs a warning saying so.
+      applies nothing and logs a warning saying so. `LlmCall.Protocol.downgrade/2` is the
+      exception: it replaces a pool deliberately and drops the recorded declaration, so the
+      next client build registers again.
 
   A caller can always name its own pool with `http_opts: [name: MyPool]`, which wins over
   `pool:`; a provider that also declares `pool:` is warned about when it compiles.
@@ -351,8 +353,13 @@ defmodule LlmCall.Provider do
     if pool_present?(instance, origin) do
       check_snapshot(instance, origin, snapshot, declared)
     else
-      # The snapshot outlived the pool. It is stale, so it is replaced rather than honoured.
-      release(snapshot)
+      # The snapshot outlived the pool, so it describes a pool that is not there. It is
+      # removed conditionally: only the value this process read is deleted. A blind
+      # `:ets.delete/2` here could erase a snapshot another process wrote after observing the
+      # same stale state — that process would then win the claim below with its own options,
+      # `Finch.start_pool/3` would be a no-op because its pool is already running, and the
+      # table would end up describing options that are not in force.
+      release_if(snapshot, declared)
 
       if claim(snapshot, declared) do
         start_claimed!(instance, origin, opts, snapshot)
@@ -392,10 +399,10 @@ defmodule LlmCall.Provider do
 
   defp warn_conflict(instance, origin) do
     Logger.warning(
-      "#{instance} already has a pool for #{origin_url(origin)}, registered by an " <>
-        "earlier declaration. Finch keeps the first one, so this provider's `pool:` " <>
-        "options do not apply. Two providers on one origin share a pool; give them the " <>
-        "same options, or put the setting in `config :llm_call, :pools`."
+      "#{instance} already has a pool for #{origin_url(origin)} that this declaration did " <>
+        "not configure, so its `pool:` options do not apply. Two providers on one origin " <>
+        "share a pool; give them the same options, or put the setting in " <>
+        "`config :llm_call, :pools`."
     )
   end
 
@@ -427,6 +434,16 @@ defmodule LlmCall.Provider do
 
   defp release(snapshot) do
     :ets.delete(@table, snapshot)
+  rescue
+    # reach:disable-next-line bare_rescue -- the table is absent before the application starts
+    ArgumentError -> :ok
+  end
+
+  # Deletes `{snapshot, declared}` only if the stored value is still `declared`. A plain
+  # delete would also remove a value another process wrote after seeing the same stale state,
+  # which is exactly the window the claim below is trying to close.
+  defp release_if(snapshot, declared) do
+    :ets.delete_object(@table, {snapshot, declared})
   rescue
     # reach:disable-next-line bare_rescue -- the table is absent before the application starts
     ArgumentError -> :ok
