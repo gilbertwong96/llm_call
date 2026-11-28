@@ -206,16 +206,22 @@ defmodule LlmCall.Error do
   defp transport_reason({:exception, message}), do: unwrap(message, :exception)
   defp transport_reason(%Finch.HTTPError{reason: reason}), do: reason
   defp transport_reason(%Mint.TransportError{reason: reason}), do: reason
-  defp transport_reason(%Finch.TransportError{reason: reason}), do: unwrap(reason, reason)
-  defp transport_reason(%Finch.Error{reason: reason}), do: unwrap(reason, reason)
-  defp transport_reason(reason), do: unwrap(reason, reason)
+  defp transport_reason(%Finch.TransportError{reason: reason}), do: unwrap(reason, nil)
+  defp transport_reason(%Finch.Error{reason: reason}), do: unwrap(reason, nil)
+  defp transport_reason(reason), do: unwrap(reason, nil)
 
-  # A string reason is what survives a raise, where the exception type is already gone.
+  # `@type reason :: atom() | tuple() | nil`, so anything else normalizes to the fallback
+  # rather than passing through: a bare binary is a raise's surviving message, and a struct
+  # nested inside a transport error is not a reason this library documents. The message
+  # still carries the text.
   defp unwrap(message, fallback) when is_binary(message) do
     if pool_checkout?(message), do: :pool_timeout, else: fallback
   end
 
-  defp unwrap(reason, _fallback), do: reason
+  defp unwrap(reason, _fallback) when is_atom(reason) or is_tuple(reason), do: reason
+
+  # Anything else — a struct, a map, a number — is not a reason this library documents.
+  defp unwrap(_reason, fallback), do: fallback
 
   defp pool_checkout?(message) when is_binary(message),
     do: String.contains?(message, @pool_checkout_sentence)

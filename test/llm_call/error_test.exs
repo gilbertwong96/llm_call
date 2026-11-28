@@ -158,6 +158,25 @@ defmodule LlmCall.ErrorTest do
       end
     end
 
+    test "a bare binary reason never reaches reason, which the type forbids" do
+      # `@type reason :: atom() | tuple() | nil`. A binary used to be normalized to `nil`
+      # by its own clause; folding every shape into `unwrap/2` lost that, so a string
+      # reason started leaking into the field — a caller matching on documented reasons
+      # would silently miss it, and Dialyzer cannot help because `from_transport/1` takes
+      # `term()`. The message still carries the text.
+      assert %Error{reason: nil, message: "transport error: something broke"} =
+               Error.from_transport("something broke")
+    end
+
+    test "a struct nested in a transport reason is not reported as the reason" do
+      # `%Finch.TransportError{reason: %Mint.TransportError{}}` is not a documented reason
+      # shape either. Same rule: normalize to nil rather than pass a struct through.
+      assert %Error{reason: nil} =
+               Error.from_transport(%Finch.TransportError{
+                 reason: %Mint.TransportError{reason: :timeout}
+               })
+    end
+
     test "an exception that is not a pool checkout stays opaque" do
       assert %Error{kind: :transport, reason: :exception, retryable?: false} =
                Error.from_transport({:exception, "transport error: boom"})

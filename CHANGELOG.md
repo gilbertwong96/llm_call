@@ -28,9 +28,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `:connection_dead`, `:connection_not_ready`) are `retryable?: true`. They were
   classified permanent, so a dropped or not-yet-established HTTP/2 connection read
   as a failure a new attempt could not fix — the opposite of what Finch documents.
-- A bad `config :llm_call, :pools` now reaches the operator as an error tuple with
-  its message, instead of `{:bad_return, ...}` with the reason buried in a
-  stacktrace.
+- `%LlmCall.Error{}.reason` is `atom() | tuple() | nil` as documented. A string or
+  struct reason had started passing through unchanged, which a caller matching on
+  the documented reasons would silently miss.
 
 ## 0.3.0 - 2026-11-27
 
