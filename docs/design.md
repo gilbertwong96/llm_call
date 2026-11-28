@@ -2205,82 +2205,134 @@ the provider's headers landed, `first_text - first_event` is the skeleton frames
 provider owns, and `duration - first_text` is generation time. `opentelemetry_telemetry`
 can bridge these events to spans; it is not a dependency of this library.
 
-## 27. Transport capacity
+## 27. Transport: protocol routing and capacity
 
-The library ships one pool and no capacity policy.
+The library ships two pools and no capacity policy.
 
-### 27.1 What is defaulted, and what is not
+### 27.1 Two pools, one per protocol
 
-`LlmCall.Application` starts a Finch pool named `LlmCall.Finch` so the one-call path
-needs no supervision wiring. Its **capacity** stays Finch's default —
-`size: 50`, `count: 1`, `protocols: [:http1]` — and section 27.2 explains why this
-library does not raise it.
+`LlmCall.Application` starts:
 
-`config :llm_call, :pools` hands a map to `Finch.start_link/1` unchanged. It is a
-map rather than a number because the two protocols count differently: an HTTP/1
-pool has no multiplexing, so `size * count` is a hard ceiling on concurrent
-requests, while an HTTP/2 pool ignores `:size` and multiplexes streams over `count`
-connections. One number would have to mean two different things.
+    LlmCall.Finch.HTTP2   count: 1, protocols: [:http2], http2: [ping_interval: 30_000]
+    LlmCall.Finch.HTTP1   size: 50, count: 1, protocols: [:http1]
 
-A string key is an origin — scheme, host and port. `:default` is optional: Finch
-resolves an origin with no entry of its own against it, and with no `:default` at
-all against its own built-in default (`size: 50`, `count: 1`, `protocols: [:http1]`).
-That fallback is silent, which is why it is documented rather than relied on.
+and routes a client by the scheme of its `base_url`:
+
+| `base_url` | pool | why |
+| --- | --- | --- |
+| `https://` | `HTTP2` | ALPN negotiates h2; one connection multiplexes |
+| `http://` | `HTTP1` | no ALPN, so HTTP/2 there is h2c prior knowledge |
+
+The split is not a preference. `Mint.HTTP2.connect/4` over `:http` skips negotiation
+(`mint/lib/mint/http2.ex:1362` — *"We don't support protocol negotiation for TCP
+connections so currently we just assume the HTTP/2 protocol"*), so an h2 pool pointed at a
+plaintext server sends `PRI * HTTP/2.0` to something speaking HTTP/1 text and the caller
+sees `connection_closed` with nothing pointing at the cause. Routing by scheme is what
+curl does, and it is the only rule that makes `http://localhost:11434` work without
+configuration while `https://api.openai.com` still multiplexes.
+
+Scheme is also the *only* rule available. Finch chooses the pool module when a pool
+starts (`Finch.pool_options!/1`: `if :http1 in protocols, do: HTTP1.Pool, else: HTTP2.Pool`
+— a membership test, so list order carries no preference), and it is fixed for that pool's
+life. There is no per-connection negotiation to fall back on, which is why
+`protocols: [:http1, :http2]` is **not** a way to get both: it starts an HTTP/1 pool, and
+§27.5 explains the one case that leaves uncovered.
+
+### 27.2 The provider may choose
+
+A provider declares `pool:` when the scheme's answer is wrong for it:
+
+    pool: :http1                                  # the protocol, as a shorthand
+    pool: [count: 4, http2: [ping_interval: ...]] # Finch's own keys, on the library's base
+
+The declared options are the base and any Finch key overrides it, so raising one number
+does not mean restating the rest. A nested `http2:` section is merged key by key rather
+than replaced, which a flat keyword merge would get wrong.
+
+`http_opts: [name: MyPool]` still wins over all of it. It is the most specific statement of
+intent available, and a host that supervises its own pool must not have it replaced — this
+is exactly the trap an earlier attempt fell into: registering a library pool for an origin
+silently discarded the host's `size` and `:pool_timeout` for that origin. Nothing in this
+design registers a pool the host did not ask for.
+
+`pool:` is validated against Finch's own schema at compile time, so a typo is an error
+naming the key rather than a pool that starts with the wrong shape.
+
+### 27.3 What is defaulted, and what is not
+
+**Capacity stays Finch's.** Section 27.4 explains why. What the library does choose is the
+*shape*: HTTP/2 ignores `:size` and only `:count` adds connections, while HTTP/1 has no
+multiplexing at all, so `size` is a hard ceiling. That is also why `config :llm_call,
+:pools` is a map and not a number.
+
+The one setting that is behaviour rather than capacity is the HTTP/2 keep-alive PING. A
+single long-lived connection that a NAT or load balancer drops without a RST leaves a
+corpse that the next request discovers; Finch sends the PING once the connection has been
+idle that long, and a write onto a dead socket moves the pool to `:disconnected` so it
+reconnects *before* a request lands. It is worth noting what this does not do: a
+timer-initiated PING never enters `data.pings`, so there is no PONG timeout — the value
+comes from the write failing, not from the absence of an answer.
+
+`config :llm_call, :pools` keys on the pool name and merges onto the library's shape:
+
+    config :llm_call, pools: %{LlmCall.Finch.HTTP1 => [size: 200]}
+
+A key naming neither pool is an error. Finch would accept it and start a pool nobody
+calls, leaving the intended one at its default — a silent misconfiguration, so it is
+rejected at boot instead.
 
 The read is `Application.get_env/2`, not `compile_env/3`. Pool sizing belongs in
-`config/runtime.exs` — it is a property of a deployment, and a compile-time read
-would silently ignore the runtime value. This is the one configuration key in the
-library that is deliberately not compiled in; §16 records why `json_library` and
-`capture_raw` are.
+`config/runtime.exs` — it is a property of a deployment, and a compile-time read would
+silently ignore the runtime value. This is the one configuration key in the library that
+is deliberately not compiled in; §16 records why `json_library` and `capture_raw` are.
 
-Two shapes are rejected at boot rather than at request time: a `pools` value that is
-not a map (or is empty, which would start no pool and fail every request at lookup),
-and an entry that is not a keyword list. Both raise `ArgumentError` naming the key,
-because an application that starts and then fails every call is harder to diagnose
-than one that refuses to start.
+### 27.4 Why the capacity is not "bigger"
 
-`LlmCall.Application.start/2` converts that raise into `{:error, exception}`. It has
-to: `Application.ensure_all_started/1` reports a raise out of `start/2` as
-`{:bad_return, ...}` with the reason buried in a stacktrace, which loses the message
-the validator took the trouble to write. The tuple reaches the operator as
-`{:error, {:llm_call, {%ArgumentError{message: ...}, {LlmCall.Application, :start, _}}}}`.
-`test/llm_call/application_boot_test.exs` asserts that shape, so a future `start/2`
-that raises again fails there instead of silently degrading the diagnosis.
+A library that picks a pool size is claiming to know the deployment's concurrency. Four
+things decide the right value and none are visible here: the host's request rate, how long
+a call holds a connection (seconds for an LLM, milliseconds for a typical API — a
+hundredfold difference in saturation probability for the same number), whether the
+upstream multiplexes, and what the provider's own rate limit is. Raising the number to
+look better tuned would trade one silent failure mode (queuing at 50) for another
+(exceeding the provider's concurrent limit and collecting `429`s, which cost money and
+quota).
 
-### 27.2 Why the default is not "bigger"
+So the numbers stay as Finch's, and the failure is made legible instead: §8.9.1 turns an
+exhausted HTTP/1 pool into `reason: :pool_timeout` with `retryable?: true`, and the message
+names the two knobs that change it.
 
-A library that picks a pool size is claiming to know the deployment's concurrency.
-Four things decide the right value and none are visible here: the host's request
-rate, how long a call holds a connection (seconds for an LLM, milliseconds for a
-typical API — a hundredfold difference in saturation probability for the same
-number), whether the upstream multiplexes, and what the provider's own rate limit
-is. Raising the number to look better tuned would trade one silent failure mode
-(queuing at 50) for another (exceeding the provider's concurrent limit and
-collecting `429`s, which cost money and quota).
+### 27.5 The case routing cannot reach
 
-So the number stays as Finch's, and the failure is made legible instead: §8.9.1
-turns an exhausted HTTP/1 pool into `reason: :pool_timeout` with `retryable?: true`,
-and the message names the two knobs that change it. A caller who never configures
-anything gets Finch's documented behaviour and an error that says so.
+A `https://` host whose ALPN offers only `http/1.1`. Finch fixes the pool module when the
+pool starts, so there is no per-connection negotiation and the request fails with
+`reason: :pool_not_available` after `:pool_timeout` — **every time**, not once. Measured
+against such a host: 5002, 5000, 5000, 5000 ms for four consecutive requests.
 
-### 27.3 Where the signal lives
+`LlmCall.Protocol.downgrade/2` registers an HTTP/1 pool for that origin and returns.
+Nothing is re-sent: the caller decides whether to retry, and the second attempt resolves to
+the corrected pool through Finch's per-origin lookup. A library-side retry would be a
+policy decision this library does not make (§8.9.1, and `retryable?` is a hint).
 
-`reason: :pool_timeout` is a local fact, distinct from `:econnrefused` (nothing
-listening), `:timeout` (the peer went quiet mid-body) and `:exception` (something
-raised). Keeping them separate is what lets a caller act: backoff for the first,
-fallback provider for the second, bug report for the last.
+The alternative — a transport that negotiates per connection — means `Mint.HTTP.connect/4`
+directly instead of Finch, which contradicts §19's "not an anti-goal" list, where a fixed HTTP client is stated as
+deliberate: `LlmCall.HTTP` is Finch, and it is not a seam.
 
-It is also **HTTP/1 only**. `Finch.HTTP2.Pool.request/6` never reads `:pool_timeout`
-— an HTTP/2 pool is one multiplexing connection, so there is no checkout queue to
-time out. Its equivalent failures arrive as Finch's own vocabulary
-(`:disconnected`, `:connection_closed`, `:pool_not_available`,
-`:connection_process_went_down`, `:could_not_connect`, `:connection_dead`,
-`:connection_not_ready`), and all of them are retryable. Leaving them out of the
-retryable set was a real bug that adding HTTP/2 support exposed: the HTTP/1
-`:econn*` list had been read as complete.
+### 27.6 Where the signal lives
 
-The `Telemetry` events carry `error_kind` but not `reason`, so a pool-saturation
-dashboard reads the error itself, or Finch's own
-`[:finch, :queue, :exception]` — emitted by `Finch.HTTP1.Pool.request/6` before it
-reraises, and the one signal that arrives without going through this library's
-error shape.
+`reason: :pool_timeout` is a local fact, distinct from `:econnrefused` (nothing listening),
+`:timeout` (the peer went quiet mid-body) and `:exception` (something raised). Keeping them
+separate is what lets a caller act: backoff for the first, fallback provider for the second,
+bug report for the last.
+
+It is also **HTTP/1 only**. `Finch.HTTP2.Pool.request/6` never reads `:pool_timeout` — an
+HTTP/2 pool is one multiplexing connection, so there is no checkout queue to time out. Its
+equivalent failures arrive as Finch's own vocabulary (`:disconnected`,
+`:connection_closed`, `:pool_not_available`, `:connection_process_went_down`,
+`:could_not_connect`, `:connection_dead`, `:connection_not_ready`), and all of them are
+retryable. Leaving them out of the retryable set was a real bug that adding HTTP/2 support
+exposed: the HTTP/1 `:econn*` list had been read as complete.
+
+The `Telemetry` events carry `error_kind` but not `reason`, so a pool-saturation dashboard
+reads the error itself, or Finch's own `[:finch, :queue, :exception]` — emitted by
+`Finch.HTTP1.Pool.request/6` before it reraises, and the one signal that arrives without
+going through this library's error shape.
