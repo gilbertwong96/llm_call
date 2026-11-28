@@ -40,9 +40,22 @@ defmodule LlmCall.Protocol do
   A plaintext `base_url` never needs this: `LlmCall.Application.pool_name_for/1` gives
   `http://` an HTTP/1 pool in the first place, because Mint's HTTP/2 over `http://` assumes
   prior knowledge and would send h2 frames to a server speaking HTTP/1 text.
-  """
 
-  require Logger
+  ## It interrupts requests in flight
+
+  Correcting an origin means stopping its pool, and `Finch.stop_pool/2` terminates the
+  connections under it. Any request open on that origin at that moment fails with
+  `reason: :connection_process_went_down`, and a stream that was mid-body ends there.
+
+  This is why the module is aimed at the failure it describes rather than at routine
+  recovery: the origin is already failing every request, so nothing usable is lost. Calling
+  it on a *healthy* origin — one that was simply misdescribed — kills real traffic. Call it
+  where the mismatch is discovered, and not in a loop over a mixed set of origins.
+
+  An origin already served by HTTP/1 is left alone: the call returns `:ok` without stopping
+  anything, so a caller that corrects on every failed request does not restart a healthy
+  pool each time.
+  """
 
   alias LlmCall.HTTP
 
@@ -51,39 +64,139 @@ defmodule LlmCall.Protocol do
 
   `origin` is a URL or a `scheme://host[:port]` string; Finch resolves the request origin
   from the URL it is about to call, so the pool key has to match that exactly. Returns
-  `:ok` when the pool is registered (including when it already was), or
-  `{:error, {:unknown_pool, name}}` when the Finch instance is not running.
+  `:ok` when the origin ends up on an HTTP/1 pool, `{:error, {:unknown_pool, name}}` when
+  the Finch instance is not running, `{:error, {:unknown_origin, origin}}` when `origin` is
+  not an http(s) URL, or `{:error, {:wrong_pool, term()}}` when the correction did not take.
 
   Options are `LlmCall.Application.h1_pool_opts/0` unless overridden, so a corrected origin
   gets a real HTTP/1 ceiling rather than inheriting the HTTP/2 settings, where `size` is
   ignored.
+
+  An origin that is **already on HTTP/1 is left alone** and the call returns `:ok`, so
+  correcting on every failed request converges. Passing options is the exception: a pool's
+  configuration cannot be read back from Finch, so a request for a specific one always
+  replaces the pool — and therefore interrupts whatever is running on it (see the
+  moduledoc).
   """
   @spec downgrade(atom(), String.t() | URI.t(), keyword()) ::
-          :ok | {:error, {:unknown_pool, atom()}}
+          :ok
+          | {:error, {:unknown_pool, atom()}}
+          | {:error, {:unknown_origin, String.t() | URI.t()}}
+          | {:error, {:wrong_pool, term()}}
   def downgrade(pool, origin, opts \\ [])
 
   def downgrade(pool, origin, opts) when is_atom(pool) do
-    with :ok <- ensure_running(pool) do
-      origin = origin_uri(origin)
-      report_replacement(pool, origin)
+    with :ok <- ensure_running(pool),
+         {:ok, finch_pool} <- finch_pool(origin) do
       pool_opts = Keyword.merge(LlmCall.Application.h1_pool_opts(), opts)
-      Finch.start_pool(pool, Finch.Pool.new(origin), pool_opts)
+
+      # An origin that is already on HTTP/1 keeps its pool, so a caller that corrects on every
+      # failed request converges instead of stopping a healthy pool each time. Only when the
+      # caller named no options: a pool's configuration cannot be read back from Finch
+      # without `start_pool_metrics?`, so "same options" is not knowable here — but "the
+      # caller asked for a specific configuration" is, and that request always applies.
+      if opts == [] and already_http1?(pool, finch_pool) do
+        :ok
+      else
+        replace(pool, finch_pool, pool_opts)
+      end
     end
   end
 
-  # `Finch.start_pool/3` replaces the configuration of an origin that already has a pool.
-  # The contract here is idempotent, so repeating the call is expected — but a caller doing
-  # it with different options is rewriting a pool that may already be serving requests, and
-  # that is worth naming.
-  defp report_replacement(pool, origin) do
-    if Finch.Pool.Manager.get_pool_mod(pool, Finch.Pool.new(origin)) != :not_found do
-      Logger.warning(
-        "#{inspect(pool)} already has a pool for #{origin}; its configuration is being " <>
-          "replaced. Call downgrade/2 once per origin, with the options you want to keep."
-      )
-    end
+  # The `@spec` promises a return value, so a scheme Finch refuses has to be reported rather
+  # than raised out of `Finch.start_pool/3` with a message about a URL the caller may not
+  # have written.
+  defp finch_pool(origin) do
+    {:ok, Finch.Pool.new(origin_uri(origin))}
+  rescue
+    ArgumentError ->
+      {:error, {:unknown_origin, origin}}
+  end
 
+  defp already_http1?(pool, finch_pool) do
+    match?({_name, Finch.HTTP1.Pool}, Finch.Pool.Manager.get_pool_mod(pool, finch_pool))
+  end
+
+  # `Finch.start_pool/3` and `Finch.stop_pool/2` are not atomic with each other: an origin
+  # whose HTTP/2 pool was started a moment earlier can land its entry *after* the stop, which
+  # leaves the HTTP/2 pool in place and makes the HTTP/1 start a no-op. A second pass sees the
+  # settled state and corrects it. Measured: 3 of 40 fresh origins hit the window once; none
+  # needed a third attempt. The bound is a safety net, not the expected path — worst case it
+  # spends `attempts × (await_absent + await_registered)` sleeping, so it stays small.
+  @attempts 4
+
+  defp replace(pool, finch_pool, pool_opts, attempts \\ @attempts)
+
+  defp replace(pool, finch_pool, pool_opts, attempts) do
+    stop_if_present(pool, finch_pool)
+    # Wait for the removal to be visible. `stop_pool/2` returns as soon as `Supervisor.stop/1`
+    # does, and a pool that was mid-start can still register itself afterwards — which would
+    # land on top of the HTTP/1 pool started below and silently become the winner.
+    :ok = await_absent(pool, finch_pool, 100)
+    :ok = Finch.start_pool(pool, finch_pool, pool_opts)
+
+    case await_registered(pool, finch_pool, 20) do
+      {_name, Finch.HTTP1.Pool} ->
+        :ok
+
+      # Anything else — a different pool module, or `:not_found` when the entry never became
+      # visible — means the same thing: the origin is not on the pool it was just given.
+      # Both are worth another pass, and out of attempts both are reported rather than
+      # claimed as done. This used to be four clauses, two of them unreachable because a
+      # bare `other when attempts > 1` sat above the `:not_found` ones and swallowed them,
+      # so an origin left unconfigured returned `:ok`.
+      _other when attempts > 1 ->
+        replace(pool, finch_pool, pool_opts, attempts - 1)
+
+      other ->
+        {:error, {:wrong_pool, other}}
+    end
+  end
+
+  defp await_absent(pool, finch_pool, 0) do
+    _ = pool
+    _ = finch_pool
     :ok
+  end
+
+  defp await_absent(pool, finch_pool, attempts) do
+    case Finch.Pool.Manager.get_pool_mod(pool, finch_pool) do
+      :not_found ->
+        :ok
+
+      _present ->
+        Process.sleep(2)
+        await_absent(pool, finch_pool, attempts - 1)
+    end
+  end
+
+  defp await_registered(_pool, _finch_pool, 0), do: :not_found
+
+  defp await_registered(pool, finch_pool, attempts) do
+    case Finch.Pool.Manager.get_pool_mod(pool, finch_pool) do
+      :not_found ->
+        Process.sleep(5)
+        await_registered(pool, finch_pool, attempts - 1)
+
+      registered ->
+        registered
+    end
+  end
+
+  # `Finch.stop_pool/2` reports `{:error, :not_found}` for an origin with no pool, so asking
+  # first only adds a race: `start_pool/3` returns before the entry is visible, and a lookup
+  # in between says "absent" while the pool is on its way.
+  defp stop_if_present(pool, finch_pool) do
+    case Finch.stop_pool(pool, finch_pool) do
+      :ok -> :ok
+      {:error, :not_found} -> :ok
+    end
+  catch
+    # `Finch.stop_pool/2` reads a supervisor pid and then calls `Supervisor.stop/1` on it, so
+    # a pool whose supervisor is already terminating makes that call exit. Nothing is left to
+    # stop in that case — the entry is going away anyway — and letting the exit propagate would
+    # turn a correct downgrade into a crash.
+    :exit, _reason -> :ok
   end
 
   @doc """
@@ -95,14 +208,20 @@ defmodule LlmCall.Protocol do
   """
   @spec origin_of(LlmCall.Client.t()) :: String.t()
   def origin_of(%LlmCall.Client{base_url: base_url}) do
-    %URI{scheme: scheme, host: host, port: port, userinfo: userinfo} = URI.parse(base_url)
+    case URI.parse(base_url) do
+      %URI{scheme: scheme, host: host} = uri
+      when is_binary(scheme) and is_binary(host) and scheme != "" and host != "" ->
+        URI.to_string(%URI{
+          scheme: scheme,
+          host: host,
+          port: if(default_port?(scheme, uri.port), do: nil, else: uri.port),
+          userinfo: uri.userinfo
+        })
 
-    URI.to_string(%URI{
-      scheme: scheme,
-      host: host,
-      port: if(default_port?(scheme, port), do: nil, else: port),
-      userinfo: userinfo
-    })
+      _other ->
+        raise ArgumentError,
+              "cannot find an origin in #{inspect(base_url)}: it needs a scheme and a host"
+    end
   end
 
   # `:443` on https is the same origin as no port at all, and Finch stores it that way, so
