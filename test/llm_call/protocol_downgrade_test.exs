@@ -59,6 +59,51 @@ defmodule LlmCall.ProtocolDowngradeTest do
            "downgrading one origin must not start a pool for another"
   end
 
+  test "origin_of/1 gives the origin Finch keys a pool on" do
+    # The documented recovery has to name the origin, and `base_url` carries a path that is
+    # not part of pool identity. This is the helper that example needs.
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: "https://api.example.test/v1",
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
+    assert Protocol.origin_of(client) == "https://api.example.test"
+  end
+
+  test "origin_of/1 keeps an explicit port, because it is part of the key" do
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: "https://api.example.test:8443/v1",
+        http_opts: [name: LlmCall.TestProvider.Finch]
+      )
+
+    assert Protocol.origin_of(client) == "https://api.example.test:8443"
+  end
+
+  test "the documented recovery works end to end" do
+    # `protocol.ex`'s moduledoc shows this shape; it used to call
+    # `LlmCall.Client.origin/1`, which does not exist.
+    pool = fresh_pool()
+    server = h1_server()
+    on_exit(fn -> :gen_tcp.close(server.listen) end)
+
+    client = %LlmCall.Client{
+      provider: LlmCall.TestProvider,
+      codecs: %{chat: LlmCall.TestCodec.Fake},
+      base_url: "http://127.0.0.1:#{server.port}/v1",
+      headers: [],
+      http_opts: [name: pool],
+      timeout: 5_000,
+      config: %LlmCall.Config{}
+    }
+
+    origin = Protocol.origin_of(client)
+    assert :ok = Protocol.downgrade(pool, origin)
+  end
+
   test "downgrade/2 is idempotent" do
     # A caller that downgrades on every failed request must not accumulate pools or raise.
     pool = fresh_pool()
@@ -68,6 +113,27 @@ defmodule LlmCall.ProtocolDowngradeTest do
     origin = "http://127.0.0.1:#{server.port}"
     assert :ok = Protocol.downgrade(pool, origin)
     assert :ok = Protocol.downgrade(pool, origin)
+  end
+
+  test "a second downgrade with different options warns instead of replacing silently" do
+    # `Finch.start_pool/3` on an existing origin replaces its configuration. The documented
+    # contract is idempotent — "including when it already was" — so a caller repeating the
+    # call with different options is a mistake worth naming, not a silent rewrite of a
+    # pool other callers may be relying on.
+    pool = fresh_pool()
+    server = h1_server()
+    on_exit(fn -> :gen_tcp.close(server.listen) end)
+
+    origin = "http://127.0.0.1:#{server.port}"
+    assert :ok = Protocol.downgrade(pool, origin, size: 5)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert :ok = Protocol.downgrade(pool, origin, size: 100)
+      end)
+
+    assert log =~ "already"
+    assert log =~ origin
   end
 
   test "downgrade/2 rejects a pool that is not running" do
