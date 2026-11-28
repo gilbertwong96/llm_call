@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `config :llm_call, :pools` sizes the default Finch pool. The map is handed to
+  `Finch.start_link/1` unchanged, so `:size`, `:count`, `:protocols`, `:conn_opts`
+  and per-origin keys all work, and it is read at boot so `config/runtime.exs` can
+  set it. Unset, the pool is exactly Finch's default — this library has no opinion
+  about how much capacity a deployment needs.
+
+### Fixed
+
+- An exhausted HTTP/1 connection pool is `reason: :pool_timeout` and
+  `retryable?: true`, not `:exception` and not retryable. Finch reraise/2s its
+  checkout timeout, so the request never reached the provider and a new attempt —
+  or a larger pool — fixes it; reporting it as an opaque exception told callers the
+  opposite. The message now says the pool is saturated and names the knobs. A test
+  drives a real checkout timeout, so an upstream rewording fails instead of
+  silently reclassifying overload.
+- Finch's HTTP/2 connection reasons (`:disconnected`, `:connection_closed`,
+  `:pool_not_available`, `:connection_process_went_down`, `:could_not_connect`,
+  `:connection_dead`, `:connection_not_ready`) are `retryable?: true`. They were
+  classified permanent, so a dropped or not-yet-established HTTP/2 connection read
+  as a failure a new attempt could not fix — the opposite of what Finch documents.
+- A bad `config :llm_call, :pools` now reaches the operator as an error tuple with
+  its message, instead of `{:bad_return, ...}` with the reason buried in a
+  stacktrace.
+
 ## 0.3.0 - 2026-11-27
 
 ### Breaking changes
