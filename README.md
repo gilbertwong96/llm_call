@@ -437,7 +437,9 @@ the application configuration. That has two consequences worth knowing:
   * An origin is global, so two providers on one origin share a pool and must declare
     the same options. The **first** declaration is the one in force — `Finch.start_pool/3`
     leaves an existing entry alone — and a second one that disagrees logs a warning saying
-    its options do not apply.
+    its options do not apply. `LlmCall.Protocol.downgrade/2` is the exception: it replaces
+    the pool deliberately, and drops the recorded declaration so the next client build
+    registers again.
 
 One case cannot be detected: `https://` against a host whose ALPN offers only
 `http/1.1`. Finch fixes a pool's module when it starts, so there is no

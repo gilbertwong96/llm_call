@@ -88,17 +88,26 @@ defmodule LlmCall.Protocol do
   def downgrade(pool, origin, opts) when is_atom(pool) do
     with :ok <- ensure_running(pool),
          {:ok, finch_pool} <- finch_pool(origin) do
+      correct(pool, finch_pool, opts)
+    end
+  end
+
+  # An origin that is already on HTTP/1 keeps its pool, so a caller that corrects on every
+  # failed request converges instead of stopping a healthy pool each time. Only when the
+  # caller named no options: a pool's configuration cannot be read back from Finch without
+  # `start_pool_metrics?`, so "same options" is not knowable here — but "the caller asked for
+  # a specific configuration" is, and that request always applies.
+  defp correct(pool, finch_pool, opts) do
+    if opts == [] and already_http1?(pool, finch_pool) do
+      :ok
+    else
       pool_opts = Keyword.merge(LlmCall.Application.h1_pool_opts(), opts)
 
-      # An origin that is already on HTTP/1 keeps its pool, so a caller that corrects on every
-      # failed request converges instead of stopping a healthy pool each time. Only when the
-      # caller named no options: a pool's configuration cannot be read back from Finch
-      # without `start_pool_metrics?`, so "same options" is not knowable here — but "the
-      # caller asked for a specific configuration" is, and that request always applies.
-      if opts == [] and already_http1?(pool, finch_pool) do
-        :ok
-      else
-        replace(pool, finch_pool, pool_opts)
+      with :ok <- replace(pool, finch_pool, pool_opts) do
+        # The pool's shape is now this module's decision, not the provider declaration's, so
+        # the recorded declaration no longer describes what is running. Left in place it
+        # would make a later conflict warning blame the wrong declaration.
+        LlmCall.Provider.forget_pool(pool, finch_pool)
       end
     end
   end

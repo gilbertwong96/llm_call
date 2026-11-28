@@ -63,7 +63,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client found a snapshot for a pool that no longer existed, skipped
   `Finch.start_pool/3`, and left the origin with no pool at all — the opposite of what the
   documentation said rebuilding a client would do. The snapshot is now checked against the
-  instance and replaced when stale.
+  instance and replaced when stale. Clearing it is conditional on the value still being the
+  one this process read, so a concurrent rebuild's fresh record is not erased.
+- `LlmCall.Protocol.downgrade/2` drops the declaration recorded for the origin it corrects.
+  The record describes what a provider asked Finch for, and the correction replaces the pool
+  on purpose, so leaving it made the table describe options that were not in force.
+- The conflict warning says the declaration "did not configure" the pool instead of naming
+  the first declaration as the cause. It was wrong after a `downgrade/2`, which is the pool's
+  last writer, and the message cannot know which case it is in.
 - Two docs said the second provider on an origin replaces the first. `Finch.start_pool/3`
   leaves an existing entry alone, so the first declaration is the one in force — which is what
   the warning says, and what a measured pool showed.

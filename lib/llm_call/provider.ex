@@ -415,6 +415,27 @@ defmodule LlmCall.Provider do
   @spec pool_snapshots_table() :: atom()
   def pool_snapshots_table, do: @table
 
+  @doc """
+  Forgets what was registered for `origin` under the Finch instance `instance`.
+
+  The snapshot table records what this library asked Finch for, and a pool can be replaced
+  without going through `pool_name/2` — `LlmCall.Protocol.downgrade/2` is the case that
+  matters, because it deliberately puts a different pool module in place. Leaving the entry
+  behind makes the table describe options that are no longer in force, so a later conflict
+  warning would explain the situation wrongly.
+
+  Called by `LlmCall.Protocol` after a correction lands. Public only for that; a provider
+  does not need it.
+  """
+  @spec forget_pool(atom(), Finch.Pool.t()) :: :ok
+  def forget_pool(instance, %Finch.Pool{} = origin) when is_atom(instance) do
+    :ets.delete(@table, {instance, Finch.Pool.to_name(origin)})
+    :ok
+  rescue
+    # reach:disable-next-line bare_rescue -- the table is absent before the application starts
+    ArgumentError -> :ok
+  end
+
   defp registered(snapshot) do
     case :ets.lookup(@table, snapshot) do
       [{^snapshot, declared}] -> {:ok, declared}

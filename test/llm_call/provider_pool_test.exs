@@ -443,6 +443,32 @@ defmodule LlmCall.ProviderPoolTest do
     end
   end
 
+  describe "forget_pool/2" do
+    test "removes the record for one origin and leaves the others" do
+      # `LlmCall.Protocol.downgrade/2` replaces a pool on purpose, so the declaration recorded
+      # for that origin stops describing what runs. This is the hook it uses.
+      instance = Application.h2_pool_name()
+      table = LlmCall.Provider.pool_snapshots_table()
+      kept = Finch.Pool.new("https://api.forget-kept.test")
+      dropped = Finch.Pool.new("https://api.forget-dropped.test")
+      kept_key = {instance, Finch.Pool.to_name(kept)}
+      dropped_key = {instance, Finch.Pool.to_name(dropped)}
+
+      on_exit(fn ->
+        :ets.delete(table, kept_key)
+        :ets.delete(table, dropped_key)
+      end)
+
+      :ets.insert(table, {kept_key, %{count: 1}})
+      :ets.insert(table, {dropped_key, %{count: 2}})
+
+      assert :ok = LlmCall.Provider.forget_pool(instance, dropped)
+
+      assert [{^kept_key, %{count: 1}}] = :ets.lookup(table, kept_key)
+      assert :ets.lookup(table, dropped_key) == []
+    end
+  end
+
   describe "a conflict is reported, not swallowed" do
     test "pool: alongside an explicit http_opts: [name: ...] warns once, at compile time" do
       # The explicit name wins — it is the most specific statement of intent — but a
