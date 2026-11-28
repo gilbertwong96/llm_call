@@ -47,6 +47,24 @@ defmodule LlmCall.ProviderPoolTest do
       pool: [size: 200, count: 4, conn_max_idle_time: 60_000]
   end
 
+  defmodule ConflictProvider do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.conflict.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: :http1
+  end
+
+  defmodule PartialPool do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.partial.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 2]
+  end
+
   defp own_pool(client) do
     client.http_opts[:name] || raise "client has no pool of its own: #{inspect(client.http_opts)}"
   end
@@ -98,12 +116,10 @@ defmodule LlmCall.ProviderPoolTest do
 
   describe "pool: takes Finch pool options" do
     test "the library's defaults are the base and the declaration's keys win" do
+      # Declared options are a per-origin entry on the shared instance, not a third pool.
       client = TunedPool.client(api_key: "k")
-      pool = own_pool(client)
 
-      # A distinct name, because these options differ from every shared pool.
-      assert pool not in [Application.h1_pool_name(), Application.h2_pool_name()]
-      assert Process.whereis(pool) != nil, "the declaration's pool should be running"
+      assert client.http_opts[:name] == Application.h2_pool_name()
     end
 
     test "a pool option Finch rejects is a compile-time error naming the key" do
@@ -136,6 +152,83 @@ defmodule LlmCall.ProviderPoolTest do
 
         assert_raise ArgumentError, ~r/:pool must be/, fn -> Code.compile_string(code) end
       end
+    end
+  end
+
+  describe "pool: with Finch options registers one pool per origin" do
+    test "building the client twice does not start a second process" do
+      # An earlier design named these pools with `:erlang.unique_integer/0`, so every
+      # `client/1` started a new Finch instance — a web app building one per request leaked
+      # a supervised pool per request. The pool now lives inside the already-running
+      # instance as a per-origin entry, so building a client twice changes nothing.
+      first = TunedPool.client(api_key: "k")
+      second = TunedPool.client(api_key: "k")
+
+      assert first.http_opts[:name] == second.http_opts[:name]
+
+      # And it is the shared instance, not a new one.
+      assert first.http_opts[:name] in [
+               LlmCall.Application.h1_pool_name(),
+               LlmCall.Application.h2_pool_name()
+             ]
+    end
+
+    test "the declared options reach the origin's pool" do
+      client = TunedPool.client(api_key: "k")
+      origin = "https://api.tuned.test"
+
+      pool_opts =
+        Finch.Pool.Manager.get_pool_mod(client.http_opts[:name], Finch.Pool.new(origin))
+
+      assert pool_opts != :not_found,
+             "the declaration's options should be registered for its origin"
+    end
+
+    test "a declaration that names no protocol follows the scheme" do
+      # `pool: [size: 8000]` used to hardcode `protocols: [:http1]`, silently giving an
+      # `https://` provider an HTTP/1 pool — the opposite of what the scheme rule gives it
+      # and of what it asked for.
+      client = TunedPool.client(api_key: "k")
+
+      assert {_name, Finch.HTTP2.Pool} =
+               Finch.Pool.Manager.get_pool_mod(
+                 client.http_opts[:name],
+                 Finch.Pool.new("https://api.tuned.test")
+               )
+    end
+
+    test "the library's shape for that protocol is the base" do
+      # `pool: [count: 2]` is an override of one key, not a from-scratch pool: the protocol
+      # still follows the scheme, so an `https://` provider gets an HTTP/2 entry rather than
+      # the HTTP/1 module an earlier hardcoded `[:http1]` gave it.
+      client = PartialPool.client(api_key: "k")
+
+      assert {_name, Finch.HTTP2.Pool} =
+               Finch.Pool.Manager.get_pool_mod(
+                 client.http_opts[:name],
+                 Finch.Pool.new("https://api.partial.test")
+               )
+    end
+  end
+
+  describe "a conflict is reported, not swallowed" do
+    test "pool: alongside an explicit http_opts: [name: ...] warns" do
+      # The explicit name wins — it is the most specific statement of intent — but a
+      # declaration that also wrote `pool:` has a mistake in it, and silence made that
+      # mistake invisible.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          client =
+            ConflictProvider.client(
+              api_key: "k",
+              http_opts: [name: LlmCall.TestProvider.Finch]
+            )
+
+          assert client.http_opts[:name] == LlmCall.TestProvider.Finch
+        end)
+
+      assert log =~ "pool:"
+      assert log =~ "http_opts"
     end
   end
 

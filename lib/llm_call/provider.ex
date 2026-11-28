@@ -83,6 +83,8 @@ defmodule LlmCall.Provider do
   Pass `config: LlmCall.Config.new(capture_raw: ...)` to override it per client.
   """
 
+  require Logger
+
   alias LlmCall.{Client, Config}
   alias LlmCall.HTTP
 
@@ -141,7 +143,7 @@ defmodule LlmCall.Provider do
     http_opts =
       resolve(:http_opts, opts, declaration, [])
       |> validate_http_opts!()
-      |> put_pool(base_url, declaration)
+      |> put_pool(base_url, provider, declaration)
 
     client = %Client{
       provider: provider,
@@ -249,11 +251,29 @@ defmodule LlmCall.Provider do
   # The provider's `pool:` decides which pool serves this client, unless the caller named
   # one (`http_opts: [name: ...]`), which always wins: it is the most specific statement of
   # intent, and a host that supervises its own pool must not have it replaced.
-  defp put_pool(http_opts, base_url, declaration) do
+  defp put_pool(http_opts, base_url, provider, declaration) do
     if Keyword.has_key?(http_opts, :name) do
+      report_pool_conflict(provider, declaration)
       http_opts
     else
       Keyword.put(http_opts, :name, pool_name(base_url, declaration[:pool]))
+    end
+  end
+
+  # The explicit name wins — it is the most specific statement of intent, and a host that
+  # supervises its own pool must not have it replaced — but a provider that declared
+  # `pool:` as well has a mistake in it, and swallowing it made that invisible.
+  defp report_pool_conflict(provider, declaration) do
+    case declaration[:pool] do
+      nil ->
+        :ok
+
+      declared ->
+        Logger.warning(
+          "#{inspect(provider)} declares pool: #{inspect(declared)}, but the client was " <>
+            "given an explicit http_opts: [name: ...]. The explicit name wins and pool: " <>
+            "has no effect."
+        )
     end
   end
 
@@ -261,34 +281,29 @@ defmodule LlmCall.Provider do
   defp pool_name(_base_url, :http1), do: LlmCall.Application.h1_pool_name()
   defp pool_name(_base_url, :http2), do: LlmCall.Application.h2_pool_name()
 
-  defp pool_name(_base_url, opts) when is_list(opts) do
-    name = :"llm_call_pool_#{:erlang.phash2({opts, :erlang.unique_integer()})}"
-    :ok = start_pool!(name, opts)
-    name
+  # Declared options become a per-origin entry on the instance the scheme already chose, not
+  # a new Finch instance. That matters for three reasons: the entry keeps that instance's
+  # supervision (a `Finch.start_link/1` here would link the pool to whoever built the
+  # client, so a client built in a request handler would take its pool with it when the
+  # request ended), building a client twice registers the same entry rather than leaking a
+  # process, and a per-origin entry picks its own pool module, so `protocols` still follows
+  # the scheme when the declaration does not name one.
+  defp pool_name(base_url, opts) when is_list(opts) do
+    instance = LlmCall.Application.pool_name_for(base_url)
+    shape = LlmCall.Application.pool_opts_for(base_url)
+    register_pool!(instance, base_url, LlmCall.Application.deep_merge(shape, opts))
+    instance
   end
 
-  # A pool built from the declaration's own options is not one of the two shared ones, so
-  # it has to be started. The library's shape is the base and the declaration's keys win.
-  @doc false
-  @spec start_pool!(atom(), keyword()) :: :ok
-  def start_pool!(name, opts) do
-    unless Process.whereis(name) do
-      {:ok, _} =
-        Finch.start_link(
-          name: name,
-          pools: %{
-            default:
-              opts
-              |> then(fn o ->
-                if Keyword.has_key?(o, :protocols),
-                  do: o,
-                  else: Keyword.put(o, :protocols, [:http1])
-              end)
-          }
-        )
+  defp register_pool!(instance, base_url, opts) do
+    unless HTTP.pool_alive?(instance) do
+      raise ArgumentError,
+            "the pool #{inspect(instance)} is not running, so the provider's `pool:` " <>
+              "options cannot be registered. Start `:llm_call`, or name a pool yourself " <>
+              "with `http_opts: [name: MyPool]`."
     end
 
-    :ok
+    Finch.start_pool(instance, Finch.Pool.new(base_url), opts)
   end
 
   # `pool:` is either a protocol (`:http1` / `:http2`) or Finch's own pool options. Both are

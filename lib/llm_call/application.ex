@@ -207,12 +207,26 @@ defmodule LlmCall.Application do
 
   # A map, because `h2_pool_opts/0` carries a nested `http2:` section that a flat keyword
   # merge would replace wholesale.
-  defp deep_merge(base, override) do
+  @doc """
+  Merges `override` onto `base`, one level into nested sections.
+
+  A plain `Keyword.merge/2` would replace `http2: [ping_interval: ...]` wholesale when a
+  host sets only `http2: [max_connection_age: ...]`, losing the rest. Both inputs may be a
+  keyword list or a map; the result is a keyword list, which is what `Finch.start_link/1`
+  and `Finch.start_pool/3` take.
+
+  Public because `LlmCall.Provider` merges a `pool:` declaration onto the same shape.
+  """
+  @spec deep_merge(keyword() | map(), keyword() | map()) :: keyword()
+  def deep_merge(base, override) do
     Map.merge(Map.new(base), Map.new(override), fn _key, left, right ->
       if nested?(left) and nested?(right), do: deep_merge(left, right), else: right
     end)
+    |> Map.to_list()
   end
 
+  # `LlmCall.Config.deep_merge/2` cannot be reused here: it recurses on maps only, and
+  # `http2: [ping_interval: ...]` arrives as a keyword list on both sides.
   defp nested?(value), do: (is_map(value) and not is_struct(value)) or Keyword.keyword?(value)
 
   # Finch would accept `pools: %{}` and then fail every request at lookup; failing at
