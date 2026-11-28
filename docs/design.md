@@ -761,13 +761,42 @@ client sets it**: a codec never sees the response status, so it always leaves it
 
 `reason` is the structured counterpart of a `:transport` message, and only the
 client sets it: `{:unknown_pool, name}` when the configured Finch pool is not
-running, `:exception` when the HTTP transport raised, `:disconnected` when the
+running, `:pool_timeout` when the pool was saturated and the request was never
+sent, `:exception` when the HTTP transport raised, `:disconnected` when the
 Responses WebSocket is not connected, `{:interrupted, why}` when an in-flight
 lane was dropped, `{:connection_exited, why}` when the WebSocket connection
 process ended, and otherwise the transport's own reason (`:econnrefused`,
 `:timeout`, `:closed`, `:nxdomain`, `{:tls_alert, ...}`). A codec leaves it
 `nil`, and so does a failure that carries a `status`. Match on `reason` instead
 of parsing `message`; a non-transport error never sets it.
+
+#### 8.9.1 Why `:pool_timeout` is a reason and not an `:exception`
+
+Finch does not return an error when HTTP/1 checkout times out. `Finch.HTTP1.
+Pool.request/6` catches NimblePool's `:exit`, matches
+`{:timeout, {NimblePool, :checkout, _}}`, and `reraise/2`s a sentence about
+excess queuing. `LlmCall.HTTP` catches that `RuntimeError` — it has to, so a
+raise cannot escape an error-tuple contract — and by then the pool and the
+`:exit` reason are gone. The sentence is the only surviving evidence.
+
+Reporting it as `:exception` was wrong in a specific, costly way. `:exception`
+means "the transport raised", which a caller reads as a bug in its own callback
+or in this library, and it was classified `retryable?: false`. But the request
+was never sent and the provider never saw it: this is local overload, and both a
+new attempt and a larger pool fix it. It was the one failure in the taxonomy
+where the caller could act, labelled as though they could not.
+
+So the classification is pinned to a string, and the test that keeps it honest
+drives a real checkout timeout rather than grepping Finch's beam for the
+literal. A beam grep asserts that a string still exists, not that the message a
+caller receives still matches: a reworded or restructured upstream would pass it
+while silently turning overload back into "do not retry".
+
+The same reasoning puts the capacity itself in configuration rather than in a
+default this library picks: an HTTP/1 pool's ceiling is `size * count`, an
+HTTP/2 pool's is `count` stream-multiplexing connections, and how many of either
+a deployment needs is not something a library can know. Section 27 covers the
+defaults and the `config :llm_call, :pools` escape hatch.
 
 `retry_after_ms` is transport metadata: the client parses the `Retry-After`
 response header (delta-seconds or IMF-fixdate) and sets it on the error; a codec
