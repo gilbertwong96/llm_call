@@ -8,8 +8,8 @@ defmodule LlmCall.Error do
   verdict and no status, so it is classified by its `reason` instead: the
   connection-level failures a new attempt can fix (`:timeout`, `:closed`,
   `:econnrefused`, `:econnreset`, `:etimedout`, `:epipe`, `:ehostunreach`,
-  `:enetunreach`, `:nxdomain`, a `{:tls_alert, _}`, and a re-established WebSocket
-  lane) are retryable; everything else is not. The client takes the union, because a provider that
+  `:enetunreach`, `:nxdomain`, a `{:tls_alert, _}`, a re-established WebSocket
+  lane, and `:pool_timeout`) are retryable; everything else is not. The client takes the union, because a provider that
   introduces a new code — or a proxy that answers with its own body — must not
   turn a `429` into "do not retry". `kind` says where the error came from. A codec
   produces `:validation`, `:invalid_response` or `:provider`, and the client
@@ -48,7 +48,14 @@ defmodule LlmCall.Error do
   client sets it. Match on it instead of the message. The library produces:
 
     * `{:unknown_pool, name}` — the configured Finch pool is not running;
-    * `:exception` — the HTTP transport raised;
+    * `:pool_timeout` — an HTTP/1 pool was saturated: every connection was checked
+      out for longer than the request's `:pool_timeout`, so the request was never
+      sent. Raising the pool's `size`/`count`, or that timeout, is the fix. This is
+      the only `:transport` reason that is entirely local to the caller, and it is
+      HTTP/1 only — Finch's HTTP/2 pool never reads `:pool_timeout` and reports a
+      saturated or unusable connection with its own reasons instead;
+    * `:exception` — the HTTP transport raised (for a saturated HTTP/1 pool Finch
+      raises instead of returning, but that case is reported as `:pool_timeout`);
     * `:disconnected` — the Responses WebSocket is not connected;
     * `{:interrupted, why}` — an in-flight WebSocket lane was dropped
       (`:reconnected`, `:max_age`, `{:unroutable_event, :stream_id_not_echoed}`,
@@ -118,6 +125,14 @@ defmodule LlmCall.Error do
     :nxdomain
   ]
 
+  # Finch answers an exhausted HTTP/1 pool by reraise/2ing a sentence, not by returning a
+  # tagged reason, so this text is all that survives into the error. The caller's request
+  # was never sent and the provider never saw it: this is local overload, which is the one
+  # `:transport` failure a new attempt (or a larger pool) does fix. A test drives a real
+  # checkout timeout, so an upstream rewording fails rather than silently turning overload
+  # back into "do not retry".
+  @pool_checkout_sentence "unable to provide a connection within the timeout"
+
   @doc false
   @spec from_transport(term()) :: t()
   def from_transport(reason) do
@@ -132,6 +147,7 @@ defmodule LlmCall.Error do
   end
 
   defp transient?(reason) when reason in @transient_reasons, do: true
+  defp transient?(:pool_timeout), do: true
   defp transient?({:tls_alert, _alert}), do: true
   # A dropped lane is re-established by a new request; a lane that could not be routed
   # is a caller error.
@@ -143,18 +159,41 @@ defmodule LlmCall.Error do
   # produces, but a transport that grows a new error shape must not crash a call.
   @dialyzer {:nowarn_function, transport_message: 1}
   defp transport_message({:unknown_pool, name}), do: "unknown pool: #{inspect(name)}"
-  defp transport_message({:exception, message}), do: "transport error: #{message}"
-  defp transport_message(reason) when is_binary(reason), do: "transport error: #{reason}"
-  defp transport_message(%_{} = error), do: "transport error: #{Exception.message(error)}"
+
+  # The pool's own sentence names Finch and tells the reader to change pool options, and
+  # the newline Finch prepends would land mid-message. Say what happened and how to change
+  # the bound instead; the raw sentence is still in the unnormalized reason for a bug report.
+  defp transport_message({:exception, message}), do: transport_message(message)
+
+  defp transport_message(message) when is_binary(message) do
+    if pool_checkout?(message),
+      do:
+        "transport error: pool checkout timed out, the connection pool is saturated " <>
+          "(raise the pool's size or count, or the request's :pool_timeout)",
+      else: "transport error: #{message}"
+  end
+
+  defp transport_message(%_{} = error) when is_exception(error),
+    do: transport_message(Exception.message(error))
+
   defp transport_message(reason), do: "transport error: #{inspect(reason)}"
 
   @dialyzer {:nowarn_function, transport_reason: 1}
   defp transport_reason({:unknown_pool, _name} = reason), do: reason
-  defp transport_reason({:exception, _message}), do: :exception
-  defp transport_reason(%Finch.TransportError{reason: reason}), do: reason
+  defp transport_reason({:exception, message}), do: unwrap(message, :exception)
   defp transport_reason(%Finch.HTTPError{reason: reason}), do: reason
-  defp transport_reason(%Finch.Error{reason: reason}), do: reason
   defp transport_reason(%Mint.TransportError{reason: reason}), do: reason
-  defp transport_reason(reason) when is_binary(reason), do: nil
-  defp transport_reason(reason), do: reason
+  defp transport_reason(%Finch.TransportError{reason: reason}), do: unwrap(reason, reason)
+  defp transport_reason(%Finch.Error{reason: reason}), do: unwrap(reason, reason)
+  defp transport_reason(reason), do: unwrap(reason, reason)
+
+  # A string reason is what survives a raise, where the exception type is already gone.
+  defp unwrap(message, fallback) when is_binary(message) do
+    if pool_checkout?(message), do: :pool_timeout, else: fallback
+  end
+
+  defp unwrap(reason, _fallback), do: reason
+
+  defp pool_checkout?(message) when is_binary(message),
+    do: String.contains?(message, @pool_checkout_sentence)
 end
