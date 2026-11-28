@@ -2313,6 +2313,15 @@ Nothing is re-sent: the caller decides whether to retry, and the second attempt 
 the corrected pool through Finch's per-origin lookup. A library-side retry would be a
 policy decision this library does not make (§8.9.1, and `retryable?` is a hint).
 
+The correction stops the origin's current pool, so it interrupts requests in flight on that
+origin — they fail with `:connection_process_went_down`, and a stream mid-body ends there.
+This is acceptable only because of which failure it answers: the origin is already failing
+*every* request with `:pool_not_available`, so a request lost to the correction would have
+been lost anyway. It is not a routine recovery hook. Against a healthy origin that was
+merely misdescribed, it destroys traffic. An origin already on HTTP/1 with the requested
+options is left running, so a caller that corrects on every failed request converges
+instead of restarting a good pool each time.
+
 The alternative — a transport that negotiates per connection — means `Mint.HTTP.connect/4`
 directly instead of Finch, which contradicts §19's "not an anti-goal" list, where a fixed HTTP client is stated as
 deliberate: `LlmCall.HTTP` is Finch, and it is not a seam.

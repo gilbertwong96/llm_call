@@ -426,11 +426,24 @@ use LlmCall.Provider,
 `http_opts: [name: MyPool]` still wins over all of it: a host that supervises its
 own pool keeps it.
 
+Declared `pool:` **options** live as a per-origin entry on the shared instance, not in
+the application configuration. That has two consequences worth knowing:
+
+  * They **do not survive a restart** of that Finch instance — a supervisor restart, a
+    redeploy, or `pool_max_idle_time` recycling returns the origin to the instance
+    default. If a setting must outlive a restart, put it in
+    `config :llm_call, :pools`, which is read at boot.
+  * An origin is global, so two providers on one origin share a pool and must declare
+    the same options. The **first** declaration is the one in force — `Finch.start_pool/3`
+    leaves an existing entry alone — and a second one that disagrees logs a warning saying
+    its options do not apply.
+
 One case cannot be detected: `https://` against a host whose ALPN offers only
 `http/1.1`. Finch fixes a pool's module when it starts, so there is no
 per-connection negotiation; the request fails with `reason: :pool_not_available`
 after `:pool_timeout`. `LlmCall.Protocol.downgrade/2` registers an HTTP/1 pool for
-that origin, once, when you know a backend is like that.
+that origin, once, when you know a backend is like that. It stops the origin's
+current pool to do so, which interrupts requests in flight on it.
 
 ### Settings that suit streaming
 
