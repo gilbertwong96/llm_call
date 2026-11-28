@@ -197,7 +197,11 @@ defmodule LlmCall.TestWSServer do
         send(owner, {:accepted, socket})
         accept_loop(listen, owner)
 
-      {:error, :closed} ->
+      # `stop/0` closes the listening socket and so does `control/3`'s `:stop`, so a test
+      # that calls `stop/0` after the server already closed reaches here with `:einval`
+      # rather than `:closed`. Both mean "nobody is listening any more", and letting
+      # `:einval` through crashed the linked test process.
+      {:error, _closed} ->
         :ok
     end
   end
