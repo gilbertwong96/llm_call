@@ -57,6 +57,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   when both build a client at the same time. The snapshot was read and then written, so both
   saw the origin as unregistered and neither logged the warning that says one provider's
   options are not in effect; the claim is now a single `:ets.insert_new/2`.
+- A provider's `pool:` options are registered again when the origin's pool is gone. The
+  snapshot table records what was asked for and it outlives the pool, so after a supervisor
+  restart, a crash of the origin's pool, or a `LlmCall.Protocol.downgrade/2`, building a new
+  client found a snapshot for a pool that no longer existed, skipped
+  `Finch.start_pool/3`, and left the origin with no pool at all — the opposite of what the
+  documentation said rebuilding a client would do. The snapshot is now checked against the
+  instance and replaced when stale.
 - Two docs said the second provider on an origin replaces the first. `Finch.start_pool/3`
   leaves an existing entry alone, so the first declaration is the one in force — which is what
   the warning says, and what a measured pool showed.

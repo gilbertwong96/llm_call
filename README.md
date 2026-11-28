@@ -431,8 +431,9 @@ the application configuration. That has two consequences worth knowing:
 
   * They **do not survive a restart** of that Finch instance — a supervisor restart, a
     redeploy, or `pool_max_idle_time` recycling returns the origin to the instance
-    default. If a setting must outlive a restart, put it in
-    `config :llm_call, :pools`, which is read at boot.
+    default. Building a new client restores them, because the registration is re-checked
+    against the instance rather than trusted from the table. Put the setting in
+    `config :llm_call, :pools` if it must survive a restart of the application.
   * An origin is global, so two providers on one origin share a pool and must declare
     the same options. The **first** declaration is the one in force — `Finch.start_pool/3`
     leaves an existing entry alone — and a second one that disagrees logs a warning saying
