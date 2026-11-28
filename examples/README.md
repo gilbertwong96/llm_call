@@ -118,3 +118,34 @@ whose `name` is the vendor's own identifier:
 The codec forwards it verbatim when it declares `builtin_tools: :passthrough`;
 otherwise it is a validation error. Results stay in `%LlmCall.Content.Raw{}` until
 a second codec needs a shared shape for them.
+
+## HTTP/2
+
+DeepSeek answers over HTTP/2. Nothing in the library chooses a protocol — Finch
+does, from the pool's `:protocols` — so this is configuration, not code:
+
+```elixir
+# config/runtime.exs
+config :llm_call,
+  pools: %{
+    "https://api.deepseek.com" => [count: 1, protocols: [:http2]],
+    default: [size: 50]
+  }
+```
+
+```elixir
+client = LlmCall.Examples.DeepSeek.client(api_key: System.fetch_env!("DEEPSEEK_API_KEY"))
+
+request = %LlmCall.Request{
+  model: "deepseek-chat",
+  messages: [%LlmCall.Message{role: :user, content: [%LlmCall.Content.Text{text: "Hi"}]}]
+}
+
+{:ok, response} = LlmCall.complete(client, request)
+LlmCall.Response.text(response)
+```
+
+A pool of one HTTP/2 connection carries many concurrent calls; a pool of one
+HTTP/1 connection serialises them. `protocols: [:http2]` has no ALPN fallback, so
+an HTTP/1 endpoint fails as a transport error — `[:http1, :http2]` negotiates but
+does not multiplex, per Finch's own documentation.

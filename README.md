@@ -341,6 +341,44 @@ On an HTTP/1 pool, when every connection is checked out a request queues for
 reads `:pool_timeout`** — it is a single multiplexing connection, so saturation
 shows up as one of the HTTP/2 reasons below instead.
 
+### HTTP/2
+
+Nothing in the library knows which protocol the pool speaks — Finch decides from
+`:protocols`, so HTTP/2 is a pool setting and no code changes:
+
+```elixir
+# config/runtime.exs
+config :llm_call,
+  pools: %{
+    "https://api.deepseek.com" => [count: 1, protocols: [:http2]],
+    default: [size: 50]
+  }
+```
+
+A string key matches the request origin (scheme, host and port — a trailing slash
+is normalised away). `:default` is optional: an origin with no entry of its own
+falls back to it, and with no `:default` at all it falls back to Finch's built-in
+default (`size: 50`, `count: 1`, `protocols: [:http1]`). That fallback is easy to
+miss, so list `:default` explicitly when you are relying on it.
+
+An HTTP/2 pool multiplexes: `count: 1` carries as many concurrent requests as the
+server's `max_concurrent_streams`, where an HTTP/1 pool of `size: 1` serialises
+them. Measured against a host that answers h2, eight concurrent calls took 1350 ms
+over HTTP/1 and 193 ms over a single HTTP/2 connection.
+
+A saturated or unusable HTTP/2 connection is reported with Finch's own reasons
+(`:disconnected`, `:connection_closed`, `:pool_not_available`,
+`:connection_not_ready`, and friends). All of them are `retryable?: true`: the
+connection dropped or has not been established yet, which a new attempt fixes.
+
+`protocols: [:http2]` is HTTP/2 **only** — there is no ALPN fallback, so an HTTP/1
+endpoint fails as a `:transport` error instead of degrading. `[:http1, :http2]`
+negotiates, but Finch documents that such a pool does **not** multiplex, so it is a
+compatibility setting, not an HTTP/2 one.
+
+[A `DeepSeek` example](https://github.com/gilbertwong96/llm_call/blob/main/examples/deepseek.ex)
+runs this way: an OpenAI-compatible endpoint that answers over HTTP/2.
+
 ## Telemetry
 
 Calls emit `:telemetry` events and attach no handler, so there is no cost until
