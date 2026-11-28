@@ -2318,9 +2318,10 @@ origin — they fail with `:connection_process_went_down`, and a stream mid-body
 This is acceptable only because of which failure it answers: the origin is already failing
 *every* request with `:pool_not_available`, so a request lost to the correction would have
 been lost anyway. It is not a routine recovery hook. Against a healthy origin that was
-merely misdescribed, it destroys traffic. An origin already on HTTP/1 with the requested
-options is left running, so a caller that corrects on every failed request converges
-instead of restarting a good pool each time.
+merely misdescribed, it destroys traffic. An origin already on HTTP/1 is left running, so a
+caller that corrects on every failed request converges instead of restarting a good pool
+each time. Options are the exception, because a pool's configuration cannot be read back
+from Finch to compare: a call that names options always replaces the pool.
 
 The alternative — a transport that negotiates per connection — means `Mint.HTTP.connect/4`
 directly instead of Finch, which contradicts §19's "not an anti-goal" list, where a fixed HTTP client is stated as

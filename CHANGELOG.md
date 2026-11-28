@@ -37,6 +37,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   correction is explicit, once per origin, and not a library-side retry.
 
 ### Fixed
+- `LlmCall.Protocol.downgrade/2` now actually changes an origin's protocol. It called
+  `Finch.start_pool/3`, which returns `:ok` without touching an origin that already has a
+  pool — so on the one case it exists for, a `https://` host that turned out to speak only
+  HTTP/1.1, it did nothing. It now stops the existing pool and waits for the removal before
+  registering the HTTP/1 one.
+- `LlmCall.Protocol.downgrade/2` leaves an origin that is already on HTTP/1 running instead
+  of stopping and restarting it. It used to interrupt every request in flight on that origin
+  on every call, so a caller correcting on each failed request kept killing a healthy pool.
+  Passing options always replaces the pool, since a pool's configuration cannot be read back
+  from Finch to compare.
+- `LlmCall.Protocol.downgrade/2` documents that it interrupts requests in flight, which it
+  always did: stopping a pool terminates its connections, and an open request fails with
+  `:connection_process_went_down`.
+- `LlmCall.Protocol.downgrade/2` returns `{:error, {:unknown_origin, origin}}` for an origin
+  that is not an http(s) URL, instead of raising `ArgumentError` out of a function the
+  `@spec` says returns a value.
+- `LlmCall.Provider` reports a `pool:` disagreement between two providers on one origin even
+  when both build a client at the same time. The snapshot was read and then written, so both
+  saw the origin as unregistered and neither logged the warning that says one provider's
+  options are not in effect; the claim is now a single `:ets.insert_new/2`.
+- Two docs said the second provider on an origin replaces the first. `Finch.start_pool/3`
+  leaves an existing entry alone, so the first declaration is the one in force — which is what
+  the warning says, and what a measured pool showed.
+- `LlmCall.Protocol.origin_of/1` raises `ArgumentError` for a `base_url` that has no scheme
+  or host, instead of returning an empty string its `@spec` does not allow.
+
 
 - An exhausted HTTP/1 connection pool is `reason: :pool_timeout` and
   `retryable?: true`, not `:exception` and not retryable. Finch reraise/2s its
