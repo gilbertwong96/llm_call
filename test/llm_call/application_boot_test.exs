@@ -26,8 +26,10 @@ defmodule LlmCall.ApplicationBootTest do
   end
 
   defp boot_with(pools) do
-    # A failed boot leaves the application stopped, so each attempt starts from a running
-    # application and then stops it to free `LlmCall.Finch`.
+    # A failed boot leaves the application stopped *and* the bad configuration in place, so
+    # the next attempt restarts it from a clean, running state first — otherwise the
+    # restart below would fail on the previous iteration's configuration.
+    Elixir.Application.delete_env(:llm_call, :pools)
     {:ok, _} = Elixir.Application.ensure_all_started(:llm_call)
 
     Elixir.Application.put_env(:llm_call, :pools, pools)
@@ -61,6 +63,24 @@ defmodule LlmCall.ApplicationBootTest do
     # `default_children/1` directly.
     message = assert_boot_error(size: 200)
     assert message =~ "must be a map with at least one pool"
+  end
+
+  test "a value Finch would reject is reported the same clean way" do
+    # These are the shapes that used to skip the validator: it checked only that an entry
+    # was a keyword list, so a bad value reached `Finch.start_link/1`, raised a
+    # `NimbleOptions.ValidationError` (not an `ArgumentError`), and arrived as
+    # `{:failed_to_start_child, LlmCall.Finch, ...}` with the reason three levels down.
+    for {label, pools} <- [
+          {"size: 0", %{default: [size: 0]}},
+          {"count: -1", %{default: [count: -1]}},
+          {"unknown key", %{default: [nope: 1]}},
+          {"bad protocols", %{default: [protocols: [:http3]]}},
+          {"atom destination", %{LlmCall.NotADestination => [size: 2]}},
+          {"bad url", %{"not a url" => [size: 2]}}
+        ] do
+      message = assert_boot_error(pools)
+      assert message =~ "config :llm_call, :pools", "#{label}: message should name the key"
+    end
   end
 
   test "a valid configuration starts the application" do

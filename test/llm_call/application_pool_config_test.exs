@@ -87,6 +87,38 @@ defmodule LlmCall.ApplicationPoolConfigTest do
       end
     end
 
+    test "a value Finch would reject is rejected here, with Finch's own wording" do
+      # `validate_pools!` used to check only that an entry is a keyword list, so a bad
+      # *value* travelled on and blew up inside `Finch.start_link/1`. That raise is a
+      # `NimbleOptions.ValidationError`, which is not an `ArgumentError`, so `start/2`'s
+      # rescue did not catch it either: the operator got
+      # `{:failed_to_start_child, LlmCall.Finch, ...}` with the reason three levels down.
+      # `Finch.cast_pool_opts/1` runs Finch's own schema, so the message is Finch's and it
+      # fails here, before the supervisor is involved.
+      for {value, expected} <- [
+            {[size: 0], ":size"},
+            {[size: "big"], ":size"},
+            {[count: -1], ":count"},
+            {[protocol: [:http2]], ":protocol"},
+            {[protocols: [:http3]], ":protocols"},
+            {[nope: 1], "unknown options"}
+          ] do
+        Elixir.Application.put_env(:llm_call, :pools, %{default: value})
+
+        error =
+          assert_raise ArgumentError, fn ->
+            LlmCall.Application.default_children(LlmCall.ValueValidationTestPool)
+          end
+
+        assert Exception.message(error) =~ expected,
+               "expected #{inspect(value)} to name #{expected}, got: " <>
+                 Exception.message(error)
+
+        assert Exception.message(error) =~ "config :llm_call, :pools",
+               "the message should name the key the operator has to change"
+      end
+    end
+
     test "a pool entry that is not a keyword list is a clear error" do
       Elixir.Application.put_env(:llm_call, :pools, %{default: %{size: 200}})
 
