@@ -316,6 +316,31 @@ override them without touching the compiled default. An explicit
 not the whole call, so a large response on a slow link can outlive it. Add
 `http_opts: [request_timeout: ...]` when you want a wall-clock cap.
 
+### Pool size
+
+The default pool is Finch's default: `size: 50`, `count: 1`, `protocols:
+[:http1]`. An HTTP/1 pool does not multiplex, so **50 is a hard ceiling on
+concurrent requests per origin** — and an LLM call holds its connection for
+seconds. Size it for your deployment:
+
+```elixir
+# config/runtime.exs
+config :llm_call,
+  pools: %{default: [size: 200, count: 4]}
+```
+
+The map is handed to `Finch.start_link/1` unchanged, so `:protocols`, `:conn_opts`,
+per-origin keys and the `:http2` settings all work. It is read at boot, not at
+compile time. On HTTP/2 `:size` is ignored and capacity is `:count` connections
+multiplexing streams — which is why this is a map and not one number.
+
+On an HTTP/1 pool, when every connection is checked out a request queues for
+`:pool_timeout` (Finch's default: 5 s) and then fails with `reason: :pool_timeout`,
+`retryable?: true`. That is local overload, not a provider failure: raise
+`:size`/`:count`, raise `:pool_timeout`, or shed load. **Finch's HTTP/2 pool never
+reads `:pool_timeout`** — it is a single multiplexing connection, so saturation
+shows up as one of the HTTP/2 reasons below instead.
+
 ## Telemetry
 
 Calls emit `:telemetry` events and attach no handler, so there is no cost until
