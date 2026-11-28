@@ -355,9 +355,16 @@ defmodule LlmCall.HTTP do
 
   defp exit_reason(reason), do: Exception.format_exit(reason)
 
-  defp pool_alive?(name) when is_atom(name), do: Process.whereis(name) != nil
+  @doc """
+  Whether the Finch instance registered as `name` is running.
 
-  defp pool_alive?(name) do
+  Public because `LlmCall.Protocol` corrects a pool by name and has to answer the same
+  question before it registers anything.
+  """
+  @spec pool_alive?(atom() | {:via, module(), term()}) :: boolean()
+  def pool_alive?(name) when is_atom(name), do: Process.whereis(name) != nil
+
+  def pool_alive?(name) do
     case GenServer.whereis(name) do
       nil -> false
       pid -> Process.alive?(pid)
