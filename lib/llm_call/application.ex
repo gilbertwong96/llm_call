@@ -11,6 +11,35 @@ defmodule LlmCall.Application do
   starts, no second pool is started: start your own pool before `:llm_call` (add
   it to `:extra_applications` or an earlier dependency) to own the name and its
   concurrency settings.
+
+  ## Sizing the pool
+
+  Capacity is a property of a deployment, not of this library, so the default is
+  Finch's own: `size: 50`, `count: 1`, `protocols: [:http1]`. An **HTTP/1 pool has
+  no multiplexing**, so that is a hard ceiling of 50 concurrent requests per
+  origin — and an LLM call holds a connection for seconds, not milliseconds. Set
+  `config :llm_call, :pools` to change it:
+
+      config :llm_call,
+        pools: %{
+          default: [size: 200, count: 4],
+          "https://api.openai.com" => [size: 400]
+        }
+
+  The value is handed to `Finch.start_link/1` as `:pools` unchanged, so every key
+  Finch documents is available: `:size`, `:count`, `:protocols`, `:conn_opts`,
+  `:pool_max_idle_time`, and the `:http2` settings. Read it with
+  `Application.get_env/2` rather than a compile-time read, so `config/runtime.exs`
+  can set it.
+
+  An HTTP/2 pool ignores `:size` and multiplies by `:count` instead, which is why
+  this is a map rather than a number: a number would have to mean different
+  things for the two protocols.
+
+  Once every connection is checked out, a request waits `:pool_timeout` (Finch's
+  default is 5 s) and then fails with `reason: :pool_timeout`. That is the signal
+  to raise `:size`/`:count`, or to shed load upstream — not a provider problem, and
+  the error is marked retryable because a new attempt can succeed.
   """
 
   use Application
@@ -38,10 +67,47 @@ defmodule LlmCall.Application do
   """
   @spec default_children(atom()) :: [{Finch, keyword()}]
   def default_children(pool) when is_atom(pool) and not is_nil(pool) do
-    if Process.whereis(pool), do: [], else: [{Finch, name: pool}]
+    if Process.whereis(pool), do: [], else: [{Finch, finch_opts(pool)}]
   end
 
   def default_children(pool) do
     raise ArgumentError, "a Finch pool name must be an atom, got: #{inspect(pool)}"
+  end
+
+  # `name:` alone when nothing is configured, so the zero-configuration path starts the
+  # same child it always has and Finch applies its own default.
+  defp finch_opts(pool) do
+    case configured_pools() do
+      nil -> [name: pool]
+      pools -> [name: pool, pools: pools]
+    end
+  end
+
+  defp configured_pools do
+    case Application.get_env(:llm_call, :pools) do
+      nil -> nil
+      pools -> validate_pools!(pools)
+    end
+  end
+
+  # Finch would accept `pools: %{}` and then fail every request at lookup; failing at
+  # boot, naming the key, is strictly more useful than an empty stream of transport
+  # errors later.
+  defp validate_pools!(pools) do
+    unless is_map(pools) and map_size(pools) > 0 do
+      raise ArgumentError,
+            "config :llm_call, :pools must be a map with at least one pool, " <>
+              "for example %{default: [size: 200]}, got: #{inspect(pools)}"
+    end
+
+    Enum.each(pools, fn {key, opts} ->
+      unless Keyword.keyword?(opts) do
+        raise ArgumentError,
+              "config :llm_call, :pools #{inspect(key)} entry must be a keyword list of " <>
+                "Finch pool options, got: #{inspect(opts)}"
+      end
+    end)
+
+    pools
   end
 end
