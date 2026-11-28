@@ -66,6 +66,13 @@ defmodule LlmCall.Application do
 
   @impl true
   def start(_type, _args) do
+    :ets.new(LlmCall.Provider.pool_snapshots_table(), [
+      :named_table,
+      :public,
+      :set,
+      read_concurrency: true
+    ])
+
     Supervisor.start_link(default_children(), strategy: :one_for_one, name: LlmCall.Supervisor)
   rescue
     # `default_children/0` validates `config :llm_call, :pools` and raises on a bad shape.
@@ -205,10 +212,8 @@ defmodule LlmCall.Application do
   defp merge_pool(nil, defaults), do: defaults
   defp merge_pool(override, defaults), do: deep_merge(defaults, Map.new(override))
 
-  # A map, because `h2_pool_opts/0` carries a nested `http2:` section that a flat keyword
-  # merge would replace wholesale.
   @doc """
-  Merges `override` onto `base`, one level into nested sections.
+  Merges `override` onto `base`, recursing into nested sections.
 
   A plain `Keyword.merge/2` would replace `http2: [ping_interval: ...]` wholesale when a
   host sets only `http2: [max_connection_age: ...]`, losing the rest. Both inputs may be a

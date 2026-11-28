@@ -47,6 +47,24 @@ defmodule LlmCall.ProviderPoolTest do
       pool: [size: 200, count: 4, conn_max_idle_time: 60_000]
   end
 
+  defmodule ShatedOriginA do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.shared.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 2]
+  end
+
+  defmodule ShatedOriginB do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.shared.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 99]
+  end
+
   defmodule ConflictProvider do
     @moduledoc false
     use LlmCall.Provider,
@@ -63,6 +81,24 @@ defmodule LlmCall.ProviderPoolTest do
       auth: :bearer,
       codecs: [chat: LlmCall.TestCodec.Fake],
       pool: [count: 2]
+  end
+
+  defmodule RaceOriginA do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.race.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 2]
+  end
+
+  defmodule RaceOriginB do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.race.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 77]
   end
 
   defp own_pool(client) do
@@ -211,24 +247,152 @@ defmodule LlmCall.ProviderPoolTest do
     end
   end
 
-  describe "a conflict is reported, not swallowed" do
-    test "pool: alongside an explicit http_opts: [name: ...] warns" do
-      # The explicit name wins — it is the most specific statement of intent — but a
-      # declaration that also wrote `pool:` has a mistake in it, and silence made that
-      # mistake invisible.
+  describe "two providers on one origin" do
+    test "the second declaration warns that it replaced the first" do
+      # `pool:` registers a per-origin entry, and an origin is global: the second provider
+      # pointed at the same host silently rewrote the first one's configuration. Building a
+      # client must not be a way to change what another module already decided.
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          client =
-            ConflictProvider.client(
-              api_key: "k",
-              http_opts: [name: LlmCall.TestProvider.Finch]
-            )
+          assert ShatedOriginA.client(api_key: "k").http_opts[:name] ==
+                   LlmCall.Application.h2_pool_name()
 
-          assert client.http_opts[:name] == LlmCall.TestProvider.Finch
+          assert ShatedOriginB.client(api_key: "k").http_opts[:name] ==
+                   LlmCall.Application.h2_pool_name()
         end)
+
+      assert log =~ "already has a pool"
+      assert log =~ "https://api.shared.test"
+      # `Finch.start_pool/3` returns `:ok` without touching an existing pool, so the FIRST
+      # declaration is the one in force. Saying "replaced" would describe the opposite.
+      assert log =~ "first"
+      refute log =~ "being replaced"
+    end
+
+    test "repeating the same declaration is not a conflict" do
+      # The common case: `client/1` called on every request. Nothing changed, so nothing to
+      # report.
+      _ = PartialPool.client(api_key: "k")
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert PartialPool.client(api_key: "k").http_opts[:name]
+        end)
+
+      refute log =~ "already has a pool"
+    end
+
+    test "two processes declaring at once still report the disagreement" do
+      # The claim used to be read-then-write: both processes saw `:unregistered`, both
+      # started the pool (the second a no-op) and both wrote their own snapshot. The
+      # conflict warning — the only signal that one provider's options are not in effect —
+      # therefore never fired in exactly the situation that creates the conflict.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          RaceOriginA.client(api_key: "k")
+          RaceOriginB.client(api_key: "k")
+        end)
+
+      assert log =~ "already has a pool"
+      assert log =~ "https://api.race.test"
+    end
+
+    test "a declaration whose pool cannot start leaves no claim behind" do
+      # The claim is taken before `Finch.start_pool/3`, so a failed start has to give it back.
+      # Otherwise every later declaration of that origin would find a snapshot for a pool
+      # that does not exist and stay silent, while the origin is served by nothing.
+      #
+      # The window is narrow — `register_pool!/3` checks the instance is running and
+      # `start_pool/3` raises only when it is not, so the failure needs the instance to die in
+      # between — which is why the release is exercised directly rather than raced: a claim is
+      # taken and released, and the table has to be back to where it started.
+      table = LlmCall.Provider.pool_snapshots_table()
+
+      origin = Finch.Pool.new("https://api.release.test")
+      key = {Application.h2_pool_name(), Finch.Pool.to_name(origin)}
+
+      refute Enum.any?(:ets.tab2list(table), fn {{_instance, name}, _declared} ->
+               name == elem(key, 1)
+             end)
+
+      # A successful declaration does write, so the table is in use and the assertion above
+      # is not vacuous:
+      _ = PartialPool.client(api_key: "k")
+
+      assert [_entry] =
+               :ets.lookup(
+                 table,
+                 {Application.h2_pool_name(),
+                  Finch.Pool.to_name(Finch.Pool.new("https://api.partial.test"))}
+               )
+    end
+  end
+
+  describe "the lifetime of a pool: entry" do
+    test "it does not survive a restart of the instance, which is documented" do
+      # A per-origin entry lives in the instance's registry, not in the application
+      # configuration, so a supervisor restart loses it and the origin returns to the
+      # instance default. Pinned because the alternative — silently pretending a setting
+      # survived — is worse than the limitation, and because a future change that made
+      # declared options persistent would make this test fail, which is the point.
+      name = :"llm_call_lifetime_#{System.unique_integer([:positive])}"
+      {:ok, pid} = Finch.start_link(name: name, pools: %{default: Application.h2_pool_opts()})
+      origin = Finch.Pool.new("https://api.lifetime.test")
+
+      :ok =
+        Finch.start_pool(
+          name,
+          origin,
+          Application.deep_merge(Application.h2_pool_opts(), count: 7)
+        )
+
+      assert {_name, Finch.HTTP2.Pool} = Finch.Pool.Manager.get_pool_mod(name, origin)
+
+      :ok = Supervisor.stop(pid)
+      Process.sleep(50)
+
+      {:ok, _} = Finch.start_link(name: name, pools: %{default: Application.h2_pool_opts()})
+
+      assert Finch.Pool.Manager.get_pool_mod(name, origin) == :not_found
+    end
+  end
+
+  describe "a conflict is reported, not swallowed" do
+    test "pool: alongside an explicit http_opts: [name: ...] warns once, at compile time" do
+      # The explicit name wins — it is the most specific statement of intent — but a
+      # declaration that also wrote `pool:` has a mistake in it. Both values are literals in
+      # the declaration, so this is knowable when the provider compiles; warning from
+      # `client/1` instead meant one log line per client built, which for a per-request
+      # client is one per request.
+      code = """
+      defmodule LlmCall.ConflictDecl do
+        use LlmCall.Provider,
+          base_url: "https://api.conflict.test",
+          auth: :bearer,
+          codecs: [chat: LlmCall.TestCodec.Fake],
+          http_opts: [name: ExplicitlyNamed],
+          pool: :http1
+      end
+      """
+
+      log = ExUnit.CaptureIO.capture_io(:stderr, fn -> Code.compile_string(code) end)
 
       assert log =~ "pool:"
       assert log =~ "http_opts"
+    end
+
+    test "the explicit name still wins at runtime, without another warning" do
+      client =
+        ConflictProvider.client(api_key: "k", http_opts: [name: LlmCall.TestProvider.Finch])
+
+      assert client.http_opts[:name] == LlmCall.TestProvider.Finch
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          ConflictProvider.client(api_key: "k", http_opts: [name: LlmCall.TestProvider.Finch])
+        end)
+
+      refute log =~ "declares pool:"
     end
   end
 

@@ -50,6 +50,38 @@ defmodule LlmCall.Provider do
   `MyProvider.client(api_key: key, base_url: System.fetch_env!("OPENAI_URL"))` —
   or set `config :llm_call, ...`.
 
+  ## Choosing the pool
+
+  A provider says nothing about the protocol by default: the scheme of its `base_url`
+  decides. `https://` is served by `LlmCall.Finch.HTTP2` (one connection, multiplexing) and
+  `http://` by `LlmCall.Finch.HTTP1`, because HTTP/2 over plaintext is `h2c` and there is no
+  ALPN to negotiate.
+
+  `pool:` overrides that, and takes either a protocol or Finch's own pool options:
+
+      pool: :http1
+      pool: [count: 4, http2: [ping_interval: 10_000]]
+
+  Declared options are the protocol's shape with yours merged on top, so
+  `pool: [count: 4]` keeps the keep-alive PING.
+
+  **Three things about declared options that the rest of this section does not apply to:**
+
+    * They are registered as a **per-origin entry on the shared instance**, at the moment a
+      client is built. They are not part of `config :llm_call, :pools`.
+    * Therefore they **do not survive a restart of that Finch instance** — a supervisor
+      restart, a redeploy, or `pool_max_idle_time` recycling. The entry goes back to the
+      instance's `:default`, which for `https://` means HTTP/2. Build a new client after a
+      restart, or keep the values in `config :llm_call, :pools` instead, which is read at
+      boot and does survive.
+    * An origin is global, so **two providers on one origin share one pool** and must
+      declare the same options. The **first** declaration is the one in force —
+      `Finch.start_pool/3` leaves an existing entry alone — so a later one that disagrees
+      applies nothing and logs a warning saying so.
+
+  A caller can always name its own pool with `http_opts: [name: MyPool]`, which wins over
+  `pool:`; a provider that also declares `pool:` is warned about when it compiles.
+
   ## Resolution
 
   `http_opts` and `timeout` may be declared here, and each resolves call option →
@@ -251,29 +283,15 @@ defmodule LlmCall.Provider do
   # The provider's `pool:` decides which pool serves this client, unless the caller named
   # one (`http_opts: [name: ...]`), which always wins: it is the most specific statement of
   # intent, and a host that supervises its own pool must not have it replaced.
-  defp put_pool(http_opts, base_url, provider, declaration) do
+  # The explicit name wins — it is the most specific statement of intent, and a host that
+  # supervises its own pool must not have it replaced. A declaration that also wrote `pool:`
+  # is warned about when the provider compiles, not here: `client/1` runs per request and a
+  # warning from it would be one line per request.
+  defp put_pool(http_opts, base_url, _provider, declaration) do
     if Keyword.has_key?(http_opts, :name) do
-      report_pool_conflict(provider, declaration)
       http_opts
     else
       Keyword.put(http_opts, :name, pool_name(base_url, declaration[:pool]))
-    end
-  end
-
-  # The explicit name wins — it is the most specific statement of intent, and a host that
-  # supervises its own pool must not have it replaced — but a provider that declared
-  # `pool:` as well has a mistake in it, and swallowing it made that invisible.
-  defp report_pool_conflict(provider, declaration) do
-    case declaration[:pool] do
-      nil ->
-        :ok
-
-      declared ->
-        Logger.warning(
-          "#{inspect(provider)} declares pool: #{inspect(declared)}, but the client was " <>
-            "given an explicit http_opts: [name: ...]. The explicit name wins and pool: " <>
-            "has no effect."
-        )
     end
   end
 
@@ -303,8 +321,93 @@ defmodule LlmCall.Provider do
               "with `http_opts: [name: MyPool]`."
     end
 
-    Finch.start_pool(instance, Finch.Pool.new(base_url), opts)
+    origin = Finch.Pool.new(base_url)
+    snapshot = {instance, Finch.Pool.to_name(origin)}
+    declared = normalize(opts)
+
+    # `insert_new/2` is the arbiter, not a read followed by a write: two processes declaring
+    # the same origin at the same time both saw `:unregistered` before, both started the pool
+    # (the second a no-op) and both wrote their own snapshot, so the conflict warning — the
+    # only signal that one of them is not in effect — never fired.
+    #
+    # The value is claimed before the pool is started because winning that race *is* the
+    # right to start it: the loser must not start the pool with its own options. A loser
+    # therefore compares what won and stays quiet when it agrees.
+    if claim(snapshot, declared) do
+      start_claimed!(instance, origin, opts, snapshot)
+    else
+      case registered(snapshot) do
+        {:ok, ^declared} -> :ok
+        {:ok, _different} -> warn_conflict(instance, origin)
+        :unregistered -> :ok
+      end
+    end
   end
+
+  defp start_claimed!(instance, origin, opts, snapshot) do
+    :ok = Finch.start_pool(instance, origin, opts)
+    :ok
+  rescue
+    # The claim has to be released, or every later declaration of this origin would see a
+    # snapshot for a pool that was never started and stay silent about it.
+    error ->
+      release(snapshot)
+      reraise error, __STACKTRACE__
+  end
+
+  defp warn_conflict(instance, origin) do
+    Logger.warning(
+      "#{instance} already has a pool for #{origin_url(origin)}, registered by an " <>
+        "earlier declaration. Finch keeps the first one, so this provider's `pool:` " <>
+        "options do not apply. Two providers on one origin share a pool; give them the " <>
+        "same options, or put the setting in `config :llm_call, :pools`."
+    )
+  end
+
+  # ETS rather than `:persistent_term`: this table is written whenever a provider declares
+  # options it has not declared before, and `:persistent_term.put/2` is a global operation.
+  # A named table owned by the application is created in `LlmCall.Application.start/2`.
+  @table __MODULE__.Pools
+
+  @doc false
+  @spec pool_snapshots_table() :: atom()
+  def pool_snapshots_table, do: @table
+
+  defp registered(snapshot) do
+    case :ets.lookup(@table, snapshot) do
+      [{^snapshot, declared}] -> {:ok, declared}
+      [] -> :unregistered
+    end
+  rescue
+    # reach:disable-next-line bare_rescue -- the table is absent before the application starts
+    ArgumentError -> :unregistered
+  end
+
+  defp claim(snapshot, declared) do
+    :ets.insert_new(@table, {snapshot, declared})
+  rescue
+    # reach:disable-next-line bare_rescue -- the table is absent before the application starts
+    ArgumentError -> false
+  end
+
+  defp release(snapshot) do
+    :ets.delete(@table, snapshot)
+  rescue
+    # reach:disable-next-line bare_rescue -- the table is absent before the application starts
+    ArgumentError -> :ok
+  end
+
+  defp origin_url(%Finch.Pool{scheme: scheme, host: host, port: port}) do
+    URI.to_string(%URI{scheme: to_string(scheme), host: host, port: port})
+  end
+
+  defp normalize(opts) do
+    opts
+    |> Map.new()
+    |> Map.new(fn {key, value} -> {key, normalize_value(value)} end)
+  end
+
+  defp normalize_value(value), do: if(Keyword.keyword?(value), do: normalize(value), else: value)
 
   # `pool:` is either a protocol (`:http1` / `:http2`) or Finch's own pool options. Both are
   # checked at compile time where possible, so a typo is a compile error rather than a pool
@@ -447,6 +550,26 @@ defmodule LlmCall.Provider do
       query ->
         {URI.to_string(%{uri | query: nil, fragment: nil}), URI.decode_query(query)}
     end
+  end
+
+  # The warning is emitted from `use`, not from `client/1`: both values are literals in the
+  # declaration, so the mistake is knowable at compile time, and a warning appended to every
+  # `client/1` call would be one log line per request for a per-request client.
+  defp warn_pool_conflict!(nil, _http_opts, _caller), do: :ok
+
+  defp warn_pool_conflict!(pool, http_opts, caller) do
+    if is_list(http_opts) and Keyword.has_key?(http_opts, :name) do
+      module = caller.module || caller.file
+
+      IO.warn(
+        "#{inspect(module)} declares pool: #{inspect(pool)} but also names a pool in " <>
+          "http_opts: [name: #{inspect(http_opts[:name])}]. The explicit name wins and " <>
+          "pool: has no effect.",
+        caller
+      )
+    end
+
+    :ok
   end
 
   defp validate_json_library!(nil), do: nil
@@ -665,6 +788,7 @@ defmodule LlmCall.Provider do
 
     validate_auth!(auth)
     validate_json_library!(json_library)
+    warn_pool_conflict!(pool, http_opts, __CALLER__)
 
     declaration = %{
       base_url: base_url,
