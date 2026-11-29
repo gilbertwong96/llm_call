@@ -48,6 +48,14 @@ jobs:
         if: matrix.elixir != '1.20.5'
         run: mix ci.compat
 
+      # `--warnings-as-errors` is about this package's documentation. Compiling the dev/test
+      # dependencies is a separate step because a dependency's compiler warnings would
+      # otherwise fail it: `reach` (dev/test only) emits unused-clause warnings on newer
+      # Elixir, and they arrive during `mix docs` because that is the first dev-env compile
+      # on a cold cache.
+      - name: Compile dev dependencies
+        run: MIX_ENV=dev mix deps.compile
+
       - name: Build the docs
         run: MIX_ENV=dev mix docs --warnings-as-errors
 
