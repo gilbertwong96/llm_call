@@ -772,8 +772,8 @@ of parsing `message`; a non-transport error never sets it.
 
 #### 8.9.1 Why `:pool_timeout` is a reason and not an `:exception`
 
-Finch does not return an error when HTTP/1 checkout times out. `Finch.HTTP1.
-Pool.request/6` catches NimblePool's `:exit`, matches
+Finch does not return an error when HTTP/1 checkout times out. The HTTP/1 pool's
+`request/6` catches NimblePool's `:exit`, matches
 `{:timeout, {NimblePool, :checkout, _}}`, and `reraise/2`s a sentence about
 excess queuing. `LlmCall.HTTP` catches that `RuntimeError` — it has to, so a
 raise cannot escape an error-tuple contract — and by then the pool and the
@@ -2232,7 +2232,7 @@ curl does, and it is the only rule that makes `http://localhost:11434` work with
 configuration while `https://api.openai.com` still multiplexes.
 
 Scheme is also the *only* rule available. Finch chooses the pool module when a pool
-starts (`Finch.pool_options!/1`: `if :http1 in protocols, do: HTTP1.Pool, else: HTTP2.Pool`
+starts (Finch's `pool_options!/1`: `if :http1 in protocols, do: HTTP1.Pool, else: HTTP2.Pool`
 — a membership test, so list order carries no preference), and it is fixed for that pool's
 life. There is no per-connection negotiation to fall back on, which is why
 `protocols: [:http1, :http2]` is **not** a way to get both: it starts an HTTP/1 pool, and
@@ -2334,7 +2334,7 @@ deliberate: `LlmCall.HTTP` is Finch, and it is not a seam.
 separate is what lets a caller act: backoff for the first, fallback provider for the second,
 bug report for the last.
 
-It is also **HTTP/1 only**. `Finch.HTTP2.Pool.request/6` never reads `:pool_timeout` — an
+It is also **HTTP/1 only**. The HTTP/2 pool's `request/6` never reads `:pool_timeout` — an
 HTTP/2 pool is one multiplexing connection, so there is no checkout queue to time out. Its
 equivalent failures arrive as Finch's own vocabulary (`:disconnected`,
 `:connection_closed`, `:pool_not_available`, `:connection_process_went_down`,
@@ -2343,8 +2343,8 @@ retryable. Leaving them out of the retryable set was a real bug that adding HTTP
 exposed: the HTTP/1 `:econn*` list had been read as complete.
 
 The `Telemetry` events carry `error_kind` but not `reason`, so a pool-saturation dashboard
-reads the error itself, or Finch's own `[:finch, :queue, :exception]` — emitted by
-`Finch.HTTP1.Pool.request/6` before it reraises, and the one signal that arrives without
+reads the error itself, or Finch's own `[:finch, :queue, :exception]` — emitted by the
+HTTP/1 pool's `request/6` before it reraises, and the one signal that arrives without
 going through this library's error shape.
 
 ### 27.7 What may be recorded about an origin
