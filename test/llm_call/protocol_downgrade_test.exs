@@ -311,43 +311,40 @@ defmodule LlmCall.ProtocolDowngradeTest do
   end
 
   describe "the recorded declaration is dropped" do
-    test "after a correction, the snapshot no longer describes the running pool" do
-      # The snapshot records what a provider declaration asked Finch for. `downgrade/2`
-      # replaces the pool deliberately, so the record becomes fiction — and it is the record
-      # that a later conflict warning reasons from, so it would blame the wrong declaration.
+    test "after a correction, the record no longer describes the running pool" do
+      # The record says what a provider declaration asked Finch for. `downgrade/2` replaces
+      # the pool deliberately, so the record becomes fiction — and it is the record that a
+      # later decision reasons from, so it would name the wrong declaration.
       pool = fresh_pool()
       origin = "https://api.forget.test"
       finch_pool = Finch.Pool.new(origin)
-      snapshot = {pool, Finch.Pool.to_name(finch_pool)}
-      table = LlmCall.Provider.pool_snapshots_table()
-      on_exit(fn -> :ets.delete(table, snapshot) end)
+      on_exit(fn -> LlmCall.PoolRegistry.forget(pool, finch_pool) end)
 
       # Stand in for a provider that registered HTTP/2 options on this instance.
-      :ets.insert(table, {snapshot, %{count: 1, protocols: [:http2]}})
+      LlmCall.PoolRegistry.put_record(pool, finch_pool, %{count: 1, protocols: [:http2]})
       :ok = Finch.start_pool(pool, finch_pool, LlmCall.Application.h2_pool_opts())
 
       assert :ok = Protocol.downgrade(pool, origin)
 
-      assert :ets.lookup(table, snapshot) == [],
-             "downgrade/2 left a snapshot describing a pool it replaced"
+      assert LlmCall.PoolRegistry.recorded(pool, finch_pool) == nil,
+             "downgrade/2 left a record describing a pool it replaced"
     end
 
-    test "an origin left alone keeps its snapshot" do
+    test "an origin left alone keeps its record" do
       # The short circuit does not touch the pool, so it must not touch the record either.
       pool = fresh_pool()
       origin = "https://api.keep.test"
-      snapshot = {pool, Finch.Pool.to_name(Finch.Pool.new(origin))}
-      table = LlmCall.Provider.pool_snapshots_table()
-      on_exit(fn -> :ets.delete(table, snapshot) end)
+      finch_pool = Finch.Pool.new(origin)
+      on_exit(fn -> LlmCall.PoolRegistry.forget(pool, finch_pool) end)
 
       assert :ok = Protocol.downgrade(pool, origin)
 
       declared = %{size: 50, count: 1, protocols: [:http1]}
-      :ets.insert(table, {snapshot, declared})
+      LlmCall.PoolRegistry.put_record(pool, finch_pool, declared)
 
       assert :ok = Protocol.downgrade(pool, origin)
 
-      assert [{^snapshot, ^declared}] = :ets.lookup(table, snapshot)
+      assert LlmCall.PoolRegistry.recorded(pool, finch_pool) == declared
     end
   end
 

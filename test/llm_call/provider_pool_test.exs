@@ -337,24 +337,19 @@ defmodule LlmCall.ProviderPoolTest do
       # `start_pool/3` raises only when it is not, so the failure needs the instance to die in
       # between — which is why the release is exercised directly rather than raced: a claim is
       # taken and released, and the table has to be back to where it started.
-      table = LlmCall.Provider.pool_snapshots_table()
-
+      instance = Application.h2_pool_name()
       origin = Finch.Pool.new("https://api.release.test")
-      key = {Application.h2_pool_name(), Finch.Pool.to_name(origin)}
 
-      refute Enum.any?(:ets.tab2list(table), fn {{_instance, name}, _declared} ->
-               name == elem(key, 1)
-             end)
+      assert LlmCall.PoolRegistry.recorded(instance, origin) == nil
 
       # A successful declaration does write, so the table is in use and the assertion above
       # is not vacuous:
       _ = PartialPool.client(api_key: "k")
 
-      assert [_entry] =
-               :ets.lookup(
-                 table,
-                 {Application.h2_pool_name(),
-                  Finch.Pool.to_name(Finch.Pool.new("https://api.partial.test"))}
+      assert %{count: 2} =
+               LlmCall.PoolRegistry.recorded(
+                 instance,
+                 Finch.Pool.new("https://api.partial.test")
                )
     end
   end
@@ -436,10 +431,8 @@ defmodule LlmCall.ProviderPoolTest do
       # revert to the blind delete passes this test.
       instance = Application.h2_pool_name()
       origin = Finch.Pool.new("https://api.conditional.test")
-      snapshot = {instance, Finch.Pool.to_name(origin)}
-
       _ = ConditionalPool.client(api_key: "k")
-      assert [_entry] = :ets.lookup(LlmCall.Provider.pool_snapshots_table(), snapshot)
+      assert %{count: 3} = LlmCall.PoolRegistry.recorded(instance, origin)
 
       :ok = Finch.stop_pool(instance, origin)
       assert :ok = await_absent(instance, origin)
@@ -448,7 +441,7 @@ defmodule LlmCall.ProviderPoolTest do
       _ = ConditionalPool.client(api_key: "k")
 
       assert {_name, _mod} = Finch.Pool.Manager.get_pool_mod(instance, origin)
-      assert [_entry] = :ets.lookup(LlmCall.Provider.pool_snapshots_table(), snapshot)
+      assert %{count: 3} = LlmCall.PoolRegistry.recorded(instance, origin)
     end
   end
 
@@ -463,12 +456,9 @@ defmodule LlmCall.ProviderPoolTest do
       # given once: `report_once/3` records that this origin was reported.
       instance = Application.h2_pool_name()
       origin = Finch.Pool.new("https://api.unrecorded.test")
-      snapshot = {instance, Finch.Pool.to_name(origin)}
-      table = LlmCall.Provider.pool_snapshots_table()
 
       on_exit(fn ->
-        :ets.delete(table, snapshot)
-        :ets.delete(table, {:reported, snapshot})
+        LlmCall.PoolRegistry.forget(instance, origin)
         :ok = Finch.stop_pool(instance, origin)
       end)
 
@@ -480,7 +470,7 @@ defmodule LlmCall.ProviderPoolTest do
           Application.deep_merge(Application.h2_pool_opts(), count: 1)
         )
 
-      :ets.delete(table, snapshot)
+      LlmCall.PoolRegistry.forget(instance, origin)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -494,7 +484,7 @@ defmodule LlmCall.ProviderPoolTest do
 
       # And it leaves no record: this declaration did not configure the pool, so writing one
       # would make the next conflict check reason from fiction.
-      assert :ets.lookup(table, snapshot) == []
+      assert LlmCall.PoolRegistry.recorded(instance, origin) == nil
     end
 
     test "a recorded disagreement is reported every time, not throttled" do
@@ -514,52 +504,58 @@ defmodule LlmCall.ProviderPoolTest do
     end
   end
 
-  describe "forget_pool/2" do
+  describe "forget/2" do
     test "removes the record for one origin and leaves the others" do
       # `LlmCall.Protocol.downgrade/2` replaces a pool on purpose, so the declaration recorded
       # for that origin stops describing what runs. This is the hook it uses.
       instance = Application.h2_pool_name()
-      table = LlmCall.Provider.pool_snapshots_table()
       kept = Finch.Pool.new("https://api.forget-kept.test")
       dropped = Finch.Pool.new("https://api.forget-dropped.test")
-      kept_key = {instance, Finch.Pool.to_name(kept)}
-      dropped_key = {instance, Finch.Pool.to_name(dropped)}
+
+      LlmCall.PoolRegistry.put_record(instance, kept, %{count: 1})
+      LlmCall.PoolRegistry.put_record(instance, dropped, %{count: 2})
 
       on_exit(fn ->
-        :ets.delete(table, kept_key)
-        :ets.delete(table, dropped_key)
+        LlmCall.PoolRegistry.forget(instance, kept)
+        LlmCall.PoolRegistry.forget(instance, dropped)
       end)
 
-      :ets.insert(table, {kept_key, %{count: 1}})
-      :ets.insert(table, {dropped_key, %{count: 2}})
+      assert :ok = LlmCall.PoolRegistry.forget(instance, dropped)
 
-      assert :ok = LlmCall.Provider.forget_pool(instance, dropped)
-
-      assert [{^kept_key, %{count: 1}}] = :ets.lookup(table, kept_key)
-      assert :ets.lookup(table, dropped_key) == []
+      assert LlmCall.PoolRegistry.recorded(instance, kept) == %{count: 1}
+      assert LlmCall.PoolRegistry.recorded(instance, dropped) == nil
     end
 
     test "also clears the already-reported marker" do
       # A declaration that meets a pool it did not configure is told so once, and the marker
-      # keeps a per-request client from repeating it. After `forget_pool/2` the pool belongs
-      # to `Protocol`, so a later declaration is meeting a pool it did not configure again —
-      # the marker has to go with the record, or that warning is lost for the rest of the
-      # application's life.
+      # keeps a per-request client from repeating it. After `forget/2` the pool belongs to
+      # `Protocol`, so a later declaration is meeting a pool it did not configure again — the
+      # marker has to go with the record, or that warning is lost for the application's life.
       instance = Application.h2_pool_name()
-      table = LlmCall.Provider.pool_snapshots_table()
       origin = Finch.Pool.new("https://api.forget-marker.test")
-      snapshot = {instance, Finch.Pool.to_name(origin)}
+      on_exit(fn -> LlmCall.PoolRegistry.forget(instance, origin) end)
 
-      on_exit(fn ->
-        :ets.delete(table, snapshot)
-        :ets.delete(table, {:reported, snapshot})
-      end)
+      # Report once, then forget: the next meeting has to be news again.
+      :ok = Finch.start_pool(instance, origin, Application.h2_pool_opts())
+      LlmCall.PoolRegistry.register(instance, origin, %{count: 7})
+      on_exit(fn -> Finch.stop_pool(instance, origin) end)
 
-      :ets.insert(table, {{:reported, snapshot}, true})
+      first =
+        ExUnit.CaptureLog.capture_log(fn ->
+          LlmCall.PoolRegistry.register(instance, origin, %{count: 7})
+        end)
 
-      assert :ok = LlmCall.Provider.forget_pool(instance, origin)
+      # Already reported in the call above, so this one is silent; forgetting makes it news.
+      refute first =~ "already has a pool"
 
-      assert :ets.lookup(table, {:reported, snapshot}) == []
+      :ok = LlmCall.PoolRegistry.forget(instance, origin)
+
+      again =
+        ExUnit.CaptureLog.capture_log(fn ->
+          LlmCall.PoolRegistry.register(instance, origin, %{count: 7})
+        end)
+
+      assert again =~ "already has a pool"
     end
   end
 

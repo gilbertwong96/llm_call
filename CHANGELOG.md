@@ -36,6 +36,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request — Finch reports `:pool_not_available` after `:pool_timeout` — so the
   correction is explicit, once per origin, and not a library-side retry.
 
+### Changed
+- The rule about what may be recorded for an origin — a record exists only if this library
+  configured the pool that is running — now lives in `LlmCall.PoolRegistry`, as a pure
+  `decide/2` over the six states that can occur. It was spread across `LlmCall.Provider` and
+  `LlmCall.Protocol`, where each correction to it interacted with the last; `docs/design.md`
+  §27.7 records why. No public API changed: `LlmCall.Provider` still takes `pool:` and
+  `LlmCall.Protocol.downgrade/2` still corrects an origin.
+
 ### Fixed
 - `LlmCall.Protocol.downgrade/2` now actually changes an origin's protocol. It called
   `Finch.start_pool/3`, which returns `:ok` without touching an origin that already has a

@@ -2346,3 +2346,50 @@ The `Telemetry` events carry `error_kind` but not `reason`, so a pool-saturation
 reads the error itself, or Finch's own `[:finch, :queue, :exception]` — emitted by
 `Finch.HTTP1.Pool.request/6` before it reraises, and the one signal that arrives without
 going through this library's error shape.
+
+### 27.7 What may be recorded about an origin
+
+`pool:` registers a per-origin entry at the moment a client is built, and a record of that
+declaration is kept so a later one can tell whether it is in force. The rule the record has
+to keep is one sentence:
+
+> A record exists only if this library configured the pool that is running now.
+
+It is worth stating because `Finch.start_pool/3` does not support it: it returns `:ok` for an
+origin that already has a pool, without touching it. So "the call succeeded" says nothing
+about which options are in force, and a record written on that basis is a claim the library
+cannot back.
+
+The rule lives in `LlmCall.PoolRegistry`, and the states it decides over are enumerated there
+in `decide/2` — a pure function over `pool?` and the record. Two things about that shape:
+
+* It is not an aesthetic choice. The rule was previously spread across `LlmCall.Provider`
+  (start, claim, warn) and `LlmCall.Protocol` (forget), and each correction interacted with
+  the previous one. `Protocol.downgrade/2` forgetting a record reopened a window that the
+  claim-before-start ordering had opened, and neither change was wrong on its own: forgetting
+  is right, because the correction replaces the pool; claiming before starting is right,
+  because winning the claim is the right to start. Together they produced a record for a pool
+  that ran different options — and it reproduced on every client build, not in a rare race.
+* The pure function is what makes the states testable. Six combinations exist, and each has
+  one right answer:
+
+  | pool | record | decision |
+  | --- | --- | --- |
+  | no | none | start, nothing to report |
+  | no | any | start, and report that the record was stale |
+  | yes | same | silence |
+  | yes | different | report, every time |
+  | yes | none | report, once per origin |
+
+The two reporting frequencies are deliberately different. A recorded disagreement is a
+declaration mistake, knowable when the provider compiles, and throttling it would hide the
+second provider behind the first one's report. An unrecorded pool is a runtime condition that
+a per-request client reaches on every call — a host supervising its own pool, or one
+`downgrade/2` corrected — so it is reported once. The library already moved a pool warning out
+of `client/1` for that reason; the same constraint applies here.
+
+Deleting a stale record is conditional (`:ets.delete_object/2` on the value that was read),
+not a blind delete: another process can write a fresh record between this process observing
+the stale one and removing it, and a blind delete would erase it and then win the claim with
+options the running pool does not have. That window is a few instructions wide and cannot be
+forced from a test, which is said in the test that covers the surrounding behaviour.

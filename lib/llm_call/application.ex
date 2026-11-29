@@ -66,7 +66,7 @@ defmodule LlmCall.Application do
 
   @impl true
   def start(_type, _args) do
-    :ets.new(LlmCall.Provider.pool_snapshots_table(), [
+    :ets.new(LlmCall.PoolRegistry.table(), [
       :named_table,
       :public,
       :set,

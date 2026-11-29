@@ -107,7 +107,7 @@ defmodule LlmCall.Protocol do
         # The pool's shape is now this module's decision, not the provider declaration's, so
         # the recorded declaration no longer describes what is running. Left in place it
         # would make a later conflict warning blame the wrong declaration.
-        LlmCall.Provider.forget_pool(pool, finch_pool)
+        LlmCall.PoolRegistry.forget(pool, finch_pool)
       end
     end
   end
