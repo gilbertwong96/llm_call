@@ -328,14 +328,27 @@ defmodule LlmCall.Provider do
     snapshot = {instance, Finch.Pool.to_name(origin)}
     declared = normalize(opts)
 
-    # `insert_new/2` is the arbiter, not a read followed by a write: two processes declaring
-    # the same origin at the same time both saw `:unregistered` before, both started the pool
-    # (the second a no-op) and both wrote their own snapshot, so the conflict warning — the
-    # only signal that one of them is not in effect — never fired.
+    # Two independent questions, and they were being conflated:
     #
-    # The value is claimed before the pool is started because winning that race *is* the
-    # right to start it: the loser must not start the pool with its own options. A loser
-    # therefore compares what won and stays quiet when it agrees.
+    #   is there a pool?      -> if so, nothing here may replace it (`Finch.start_pool/3`
+    #                            would be a no-op, so recording our options would be a lie)
+    #   may we record ours?   -> decided by the claim, and only meaningful while starting
+    if pool_present?(instance, origin) do
+      check_snapshot(instance, origin, snapshot, declared)
+    else
+      start_or_reconcile(instance, origin, snapshot, declared, opts)
+    end
+  end
+
+  # The pool is absent, so this declaration may start it. `insert_new/2` is the arbiter, not
+  # a read followed by a write: two processes declaring the same origin at the same time both
+  # saw `:unregistered` once, both started the pool (the second a no-op) and both wrote their
+  # own snapshot, so the conflict warning — the only signal that one of them is not in effect
+  # — never fired.
+  #
+  # The claim comes before `Finch.start_pool/3` because winning it *is* the right to start the
+  # pool with these options; the loser must not. A loser reconciles instead.
+  defp start_or_reconcile(instance, origin, snapshot, declared, opts) do
     if claim(snapshot, declared) do
       start_claimed!(instance, origin, opts, snapshot)
     else
@@ -372,13 +385,27 @@ defmodule LlmCall.Provider do
     end
   end
 
-  # The pool is there, so the only question is whether this declaration is the one that
-  # configured it. Agreeing is silent; disagreeing is the one case worth a warning.
+  # The pool is there, so this declaration may not configure it. Whether that is news depends
+  # on what is recorded:
+  #
+  #   same options    -> silence; this is the common case and `client/1` runs per request
+  #   other options   -> a record exists and disagrees, so this is a declaration mistake that
+  #                      was knowable from the start; warned on every sighting
+  #   nothing at all  -> something outside this module started the pool: a host supervising
+  #                      its own, or `Protocol.downgrade/2`, which forgets the record on
+  #                      purpose. Reporting it only when a record exists would drop `pool:` in
+  #                      silence — but this is also the case a per-request client reaches on
+  #                      every call, so it is throttled to once per origin.
   defp check_snapshot(instance, origin, snapshot, declared) do
     case registered(snapshot) do
-      {:ok, ^declared} -> :ok
-      {:ok, _different} -> warn_conflict(instance, origin)
-      :unregistered -> :ok
+      {:ok, ^declared} ->
+        :ok
+
+      {:ok, _different} ->
+        warn_conflict(instance, origin)
+
+      :unregistered ->
+        :ok
     end
   end
 
@@ -429,7 +456,8 @@ defmodule LlmCall.Provider do
   """
   @spec forget_pool(atom(), Finch.Pool.t()) :: :ok
   def forget_pool(instance, %Finch.Pool{} = origin) when is_atom(instance) do
-    :ets.delete(@table, {instance, Finch.Pool.to_name(origin)})
+    snapshot = {instance, Finch.Pool.to_name(origin)}
+    :ets.delete(@table, snapshot)
     :ok
   rescue
     # reach:disable-next-line bare_rescue -- the table is absent before the application starts

@@ -71,6 +71,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The conflict warning says the declaration "did not configure" the pool instead of naming
   the first declaration as the cause. It was wrong after a `downgrade/2`, which is the pool's
   last writer, and the message cannot know which case it is in.
+- A declaration is checked against the origin before its options are claimed. Without that,
+  `Protocol.downgrade/2` forgetting the record (above) reopened the window it was meant to
+  close: the next client build claimed the absent record, `Finch.start_pool/3` was a no-op
+  because the pool was already there, and the table recorded options that never applied.
 - Two docs said the second provider on an origin replaces the first. `Finch.start_pool/3`
   leaves an existing entry alone, so the first declaration is the one in force — which is what
   the warning says, and what a measured pool showed.

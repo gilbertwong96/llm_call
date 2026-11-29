@@ -119,6 +119,15 @@ defmodule LlmCall.ProviderPoolTest do
       pool: [count: 3]
   end
 
+  defmodule UnrecordedPool do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "https://api.unrecorded.test",
+      auth: :bearer,
+      codecs: [chat: LlmCall.TestCodec.Fake],
+      pool: [count: 4]
+  end
+
   defp own_pool(client) do
     client.http_opts[:name] || raise "client has no pool of its own: #{inspect(client.http_opts)}"
   end
