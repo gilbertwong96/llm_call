@@ -71,6 +71,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The conflict warning says the declaration "did not configure" the pool instead of naming
   the first declaration as the cause. It was wrong after a `downgrade/2`, which is the pool's
   last writer, and the message cannot know which case it is in.
+- A provider's `pool:` is reported when the origin already has a pool this library did not
+  record — a host supervising its own, or one `LlmCall.Protocol.downgrade/2` corrected. It
+  used to be dropped in silence, so the declaration simply did not happen and nothing said so.
+  That path is reached on every `client/1` call, so it is reported once per origin rather than
+  once per request; a recorded disagreement still warns every time, because it is a
+  declaration mistake rather than a runtime condition.
 - A declaration is checked against the origin before its options are claimed. Without that,
   `Protocol.downgrade/2` forgetting the record (above) reopened the window it was meant to
   close: the next client build claimed the absent record, `Finch.start_pool/3` was a no-op

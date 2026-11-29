@@ -452,6 +452,68 @@ defmodule LlmCall.ProviderPoolTest do
     end
   end
 
+  describe "a pool this module did not configure" do
+    test "a declaration that meets one is told once, not once per client" do
+      # The pool can be there without a record: a host supervising its own, or
+      # `Protocol.downgrade/2`, which forgets the record on purpose. Applying `pool:` would
+      # mean calling `Finch.start_pool/3` on an existing entry, which does nothing — so the
+      # declaration is dropped, and saying nothing about it drops it silently.
+      #
+      # `client/1` runs per request in the documented usage, so the warning also has to be
+      # given once: `report_once/3` records that this origin was reported.
+      instance = Application.h2_pool_name()
+      origin = Finch.Pool.new("https://api.unrecorded.test")
+      snapshot = {instance, Finch.Pool.to_name(origin)}
+      table = LlmCall.Provider.pool_snapshots_table()
+
+      on_exit(fn ->
+        :ets.delete(table, snapshot)
+        :ets.delete(table, {:reported, snapshot})
+        :ok = Finch.stop_pool(instance, origin)
+      end)
+
+      # A pool with no record, standing in for one somebody else started.
+      :ok =
+        Finch.start_pool(
+          instance,
+          origin,
+          Application.deep_merge(Application.h2_pool_opts(), count: 1)
+        )
+
+      :ets.delete(table, snapshot)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          for _ <- 1..5, do: UnrecordedPool.client(api_key: "k")
+        end)
+
+      assert log =~ "already has a pool"
+
+      assert log |> String.split("already has a pool") |> length() == 2,
+             "the warning was repeated; client/1 runs per request"
+
+      # And it leaves no record: this declaration did not configure the pool, so writing one
+      # would make the next conflict check reason from fiction.
+      assert :ets.lookup(table, snapshot) == []
+    end
+
+    test "a recorded disagreement is reported every time, not throttled" do
+      # The throttle exists for the case above, where the runtime reaches the same unrecorded
+      # pool on every request. A record that disagrees is a declaration mistake, knowable from
+      # the start, and throttling it would hide the second provider after the first one was
+      # reported.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert ShatedOriginA.client(api_key: "k")
+          assert ShatedOriginB.client(api_key: "k")
+          assert ShatedOriginB.client(api_key: "k")
+        end)
+
+      assert log |> String.split("already has a pool") |> length() == 3,
+             "a recorded disagreement was throttled"
+    end
+  end
+
   describe "forget_pool/2" do
     test "removes the record for one origin and leaves the others" do
       # `LlmCall.Protocol.downgrade/2` replaces a pool on purpose, so the declaration recorded
@@ -475,6 +537,29 @@ defmodule LlmCall.ProviderPoolTest do
 
       assert [{^kept_key, %{count: 1}}] = :ets.lookup(table, kept_key)
       assert :ets.lookup(table, dropped_key) == []
+    end
+
+    test "also clears the already-reported marker" do
+      # A declaration that meets a pool it did not configure is told so once, and the marker
+      # keeps a per-request client from repeating it. After `forget_pool/2` the pool belongs
+      # to `Protocol`, so a later declaration is meeting a pool it did not configure again —
+      # the marker has to go with the record, or that warning is lost for the rest of the
+      # application's life.
+      instance = Application.h2_pool_name()
+      table = LlmCall.Provider.pool_snapshots_table()
+      origin = Finch.Pool.new("https://api.forget-marker.test")
+      snapshot = {instance, Finch.Pool.to_name(origin)}
+
+      on_exit(fn ->
+        :ets.delete(table, snapshot)
+        :ets.delete(table, {:reported, snapshot})
+      end)
+
+      :ets.insert(table, {{:reported, snapshot}, true})
+
+      assert :ok = LlmCall.Provider.forget_pool(instance, origin)
+
+      assert :ets.lookup(table, {:reported, snapshot}) == []
     end
   end
 

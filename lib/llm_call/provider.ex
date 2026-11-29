@@ -405,8 +405,25 @@ defmodule LlmCall.Provider do
         warn_conflict(instance, origin)
 
       :unregistered ->
+        report_once(instance, origin, snapshot)
+    end
+  end
+
+  # The marker is separate from the record on purpose: the origin still has no declaration,
+  # only the news that it has none.
+  defp report_once(instance, origin, snapshot) do
+    case registered({:reported, snapshot}) do
+      {:ok, _reported} ->
+        :ok
+
+      :unregistered ->
+        warn_conflict(instance, origin)
+        :ets.insert(pool_snapshots_table(), {{:reported, snapshot}, true})
         :ok
     end
+  rescue
+    # reach:disable-next-line bare_rescue -- the table is absent before the application starts
+    ArgumentError -> :ok
   end
 
   defp pool_present?(instance, origin) do
@@ -458,6 +475,9 @@ defmodule LlmCall.Provider do
   def forget_pool(instance, %Finch.Pool{} = origin) when is_atom(instance) do
     snapshot = {instance, Finch.Pool.to_name(origin)}
     :ets.delete(@table, snapshot)
+    # The "already reported" marker goes too: the pool is now this module's, so a declaration
+    # that meets it again is meeting a pool it did not configure and should say so.
+    :ets.delete(@table, {:reported, snapshot})
     :ok
   rescue
     # reach:disable-next-line bare_rescue -- the table is absent before the application starts
