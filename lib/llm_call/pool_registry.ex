@@ -169,7 +169,7 @@ defmodule LlmCall.PoolRegistry do
     ArgumentError -> :ok
   end
 
-  @doc "The ETS table, created by `LlmCall.Application.start/2`."
+  @doc "The ETS table. The application creates it at boot."
   @spec table() :: atom()
   def table, do: @table
 
