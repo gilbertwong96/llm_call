@@ -16,7 +16,7 @@ defmodule LlmCall.PoolRegistry do
   ## Why it is its own module
 
   The rule was spread across `LlmCall.Provider` (start, claim, warn) and `LlmCall.Protocol`
-  (forget), and each addition to it interacted with the previous one: `Protocol.downgrade/2`
+  (forget), and each addition to it interacted with the previous one: `LlmCall.Protocol.downgrade/2`
   forgetting a record reopened a window that the claim-first ordering had opened, and neither
   change was wrong on its own. `decide/2` is a pure function over the six states that can
   occur, so the answers are enumerable and testable without a running Finch instance.

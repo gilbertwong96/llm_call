@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.4.0 - 2026-11-29
+
 ### Breaking changes
 
 - **Two pools, chosen by scheme.** `LlmCall.Finch.HTTP2` (`count: 1`, keep-alive PING)
@@ -37,14 +39,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   correction is explicit, once per origin, and not a library-side retry.
 
 ### Changed
-- The rule about what may be recorded for an origin — a record exists only if this library
-  configured the pool that is running — now lives in `LlmCall.PoolRegistry`, as a pure
-  `decide/2` over the six states that can occur. It was spread across `LlmCall.Provider` and
-  `LlmCall.Protocol`, where each correction to it interacted with the last; `docs/design.md`
-  §27.7 records why. No public API changed: `LlmCall.Provider` still takes `pool:` and
-  `LlmCall.Protocol.downgrade/2` still corrects an origin.
+
+- Two providers whose `pool:` declarations disagree on one origin are now reported reliably.
+  The record of what configured an origin is kept in `LlmCall.PoolRegistry`, which decides
+  from the pool that is actually running rather than from what was asked for; the same
+  module is what `LlmCall.Protocol.downgrade/2` updates after it replaces a pool.
 
 ### Fixed
+
 - `LlmCall.Protocol.downgrade/2` now actually changes an origin's protocol. It called
   `Finch.start_pool/3`, which returns `:ok` without touching an origin that already has a
   pool — so on the one case it exists for, a `https://` host that turned out to speak only
@@ -86,7 +88,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   once per request; a recorded disagreement still warns every time, because it is a
   declaration mistake rather than a runtime condition.
 - A declaration is checked against the origin before its options are claimed. Without that,
-  `Protocol.downgrade/2` forgetting the record (above) reopened the window it was meant to
+  `LlmCall.Protocol.downgrade/2` forgetting the record (above) reopened the window it was meant to
   close: the next client build claimed the absent record, `Finch.start_pool/3` was a no-op
   because the pool was already there, and the table recorded options that never applied.
 - Two docs said the second provider on an origin replaces the first. `Finch.start_pool/3`
@@ -94,8 +96,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the warning says, and what a measured pool showed.
 - `LlmCall.Protocol.origin_of/1` raises `ArgumentError` for a `base_url` that has no scheme
   or host, instead of returning an empty string its `@spec` does not allow.
-
-
 - An exhausted HTTP/1 connection pool is `reason: :pool_timeout` and
   `retryable?: true`, not `:exception` and not retryable. Finch reraise/2s its
   checkout timeout, so the request never reached the provider and a new attempt —

@@ -2365,7 +2365,7 @@ in `decide/2` — a pure function over `pool?` and the record. Two things about 
 
 * It is not an aesthetic choice. The rule was previously spread across `LlmCall.Provider`
   (start, claim, warn) and `LlmCall.Protocol` (forget), and each correction interacted with
-  the previous one. `Protocol.downgrade/2` forgetting a record reopened a window that the
+  the previous one. `LlmCall.Protocol.downgrade/2` forgetting a record reopened a window that the
   claim-before-start ordering had opened, and neither change was wrong on its own: forgetting
   is right, because the correction replaces the pool; claiming before starting is right,
   because winning the claim is the right to start. Together they produced a record for a pool
