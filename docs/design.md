@@ -1646,8 +1646,8 @@ supplies, and the suite proves four things beyond the happy path:
     `nil`/`:unknown`, never a fabricated value;
   - stream deltas: the same audit over chunks, so every `StreamDelta` field
     (`text`, `thinking`/`signature`, tool-call `id`/`name`/`arguments`/`index`,
-    `stop_reason`/`usage`) and every `StreamEvent.index` has a provider source, and
-    an unmapped field becomes a `Raw` event.
+    `MessageStart.id`/`.model`, `stop_reason`/`usage`) and every `StreamEvent.index` has a
+    provider source, and an unmapped field becomes a `Raw` event.
 
 The audit suites live in `test/llm_call/` (`write_path_audit_test.exs`,
 `decode_path_audit_test.exs`, `stream_delta_audit_test.exs`), and the published
@@ -1661,7 +1661,12 @@ conformance assertions run over every adapter this package ships.
   capability error.
 - Unknown provider blocks are retained as `Content.Raw`; full response raw is
   retained only when `capture_raw` requests it.
-- The canonical IR is versioned; breaking changes require a major release.
+- The canonical IR is versioned; breaking changes require a major release,
+  except one recorded case: `0.4.1` moved `:message_start`'s delta from `nil` to
+  `%StreamDelta.MessageStart{}` in a patch, because the previous value carried no
+  information, so the only code it can break is code matching on that `nil`. The
+  entry sits under `### Breaking changes` in the CHANGELOG, where the exception and
+  its cost are stated.
 - `raw` data is never part of the stable cross-provider contract; it is a
   best-effort escape hatch.
 - New provider capabilities should be added through provider options before

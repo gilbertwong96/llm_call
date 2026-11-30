@@ -86,6 +86,15 @@ defmodule LlmCall.Dialect.Bedrock.ConverseStreamTest do
              decode!(frame("messageStart", %{"role" => "assistant"}), start_state())
 
     assert delta == %StreamDelta.MessageStart{id: nil, model: nil}
+
+    # Converse is not in the conformance harness's streaming list, so the category cannot
+    # check this codec on its own. Running the event through it here makes the category the
+    # guard rather than a copy of its rule.
+    assert :ok =
+             LlmCall.Conformance.assert_stream_event(
+               %StreamEvent{type: :message_start, delta: delta},
+               "bedrock"
+             )
   end
 
   test "a text block opens, streams deltas, and closes" do

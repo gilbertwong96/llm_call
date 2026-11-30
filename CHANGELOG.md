@@ -19,7 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An out-of-tree codec that still emits `:message_start` with a `nil` delta now fails
   `LlmCall.Codec.Conformance` — the delta-carrying category is what enforces the shape. Emit
   `%LlmCall.StreamDelta.MessageStart{}` instead, with `nil` fields for identity the protocol
-  cannot know.
+  cannot know; conformance also checks that `id` and `model` are strings or `nil`, as `@type`
+  says.
 - This ships as a patch rather than under a major version, against
   `docs/design.md` §18's "breaking changes require a major release". The exception is
   deliberate: the previous delta was always `nil`, so the only consumers it can affect are

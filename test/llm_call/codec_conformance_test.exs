@@ -472,6 +472,29 @@ defmodule LlmCall.CodecConformanceTest do
     end
   end
 
+  test "assert_stream_event/2 pins the identity fields to strings or nil" do
+    # The struct alone is not the contract: `@type` says `String.t() | nil`, and an adapter
+    # that fills an integer is not conformant. Without this, the category would accept any
+    # struct of the right module.
+    event = fn id, model ->
+      %LlmCall.StreamEvent{
+        type: :message_start,
+        delta: %LlmCall.StreamDelta.MessageStart{id: id, model: model}
+      }
+    end
+
+    assert :ok = LlmCall.Conformance.assert_stream_event(event.("msg_1", "claude"), "fake")
+    assert :ok = LlmCall.Conformance.assert_stream_event(event.(nil, nil), "fake")
+
+    for bad <- [{42, nil}, {nil, [:a]}] do
+      {id, model} = bad
+
+      assert_raise ExUnit.AssertionError, ~r/MessageStart/, fn ->
+        LlmCall.Conformance.assert_stream_event(event.(id, model), "fake")
+      end
+    end
+  end
+
   test "an unmapped provider field is a Raw message delta, not a contract violation" do
     {:ok, state} = LlmCall.Dialect.OpenAI.Chat.init_stream(request("gpt-4o", true), %Config{})
 

@@ -10,10 +10,11 @@ defmodule LlmCall.StreamDeltaAuditTest do
 
   The deltas are the point: `StreamDelta.Text.text`, `.Thinking.text`/`.signature`,
   `.ToolCall.id`/`.name`/`.arguments`/`.index`, `.MessageDelta.stop_reason`/`.usage`,
-  and `StreamEvent.index` each have to be filled from somewhere. A field this test
-  reports as ignored is either an echo (`choices[].index`, `candidates[].index`), a
-  discriminator (`tool_calls[].type`, `content_block.type`), stream metadata the IR
-  does not model (`id`, `model`, `responseId`, `modelVersion`), or a bug.
+  `.MessageStart.id`/`.model`, and `StreamEvent.index` each have to be filled from
+  somewhere. A field this test reports as ignored is either an echo (`choices[].index`,
+  `candidates[].index`), a discriminator (`tool_calls[].type`, `content_block.type`), or a
+  bug — `id`/`model` are ignored only for the codecs that do not map them (OpenAI Chat,
+  Gemini), not because the IR cannot carry them.
 
   Deleting any single field must not raise: a provider may omit any optional key.
   """

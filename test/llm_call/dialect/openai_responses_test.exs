@@ -46,6 +46,24 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     events
   end
 
+  test "a response.created whose response is not an object is rejected, not raised" do
+    # An all-nil delta has to mean "the provider announced no identity". Degrading a malformed
+    # payload to `%{}` would produce the same delta for a different fact, so the envelope is
+    # refused by name — the guard Anthropic already has for `message_start.message`.
+    {:ok, state} = Responses.init_stream(text_request(), %Config{})
+
+    for bad <- ["oops", [], 42] do
+      assert {:error, %Error{kind: :invalid_response, message: message}} =
+               Responses.decode_stream_event(
+                 %{"type" => "response.created", "response" => bad},
+                 %Config{},
+                 state
+               )
+
+      assert message =~ "response.created response must be an object"
+    end
+  end
+
   test "response.created carries the response id and model" do
     events = stream_events(Fx.text_stream())
 

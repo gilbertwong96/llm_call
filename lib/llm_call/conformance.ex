@@ -206,11 +206,12 @@ defmodule LlmCall.Conformance do
   @doc """
   Asserts that a stream event uses the canonical type union and its matching delta.
 
-  The index is a non-negative integer or `nil`. A content event carries the delta
-  its type names (`:text_delta` → `StreamDelta.Text`, and so on); a
-  `:message_delta` carries either the normalized delta or `StreamDelta.Raw` for an
-  unmapped provider field, which is how a codec preserves unknown data. A
-  structural event carries none.
+  The index is a non-negative integer or `nil`. A type listed in `@delta_for` carries a
+  delta of that module and nothing else — `:text_delta` → `StreamDelta.Text`, and so on,
+  including `:message_start` → `StreamDelta.MessageStart` whose `id` and `model` are strings
+  or `nil`. A `:message_delta` may carry `StreamDelta.Raw` for an unmapped provider field,
+  which is how a codec preserves unknown data. The remaining structural events (`:content_start`,
+  `:content_stop`, `:message_stop`) carry none.
   """
   @spec assert_stream_event(StreamEvent.t() | term(), String.t()) :: :ok
   def assert_stream_event(%StreamEvent{type: type, index: index, delta: delta}, label) do
@@ -238,6 +239,8 @@ defmodule LlmCall.Conformance do
                "#{label} #{inspect(type)} must carry one of #{inspect(modules)}, " <>
                  "got: #{inspect(delta)}"
 
+        assert_identity(delta, label)
+
       type in @delta_free ->
         assert is_nil(delta),
                "#{label} #{inspect(type)} is structural and must not carry a delta, " <>
@@ -247,4 +250,19 @@ defmodule LlmCall.Conformance do
         :ok
     end
   end
+
+  # The struct's module is not its contract: `@type` says `String.t() | nil`, so an adapter
+  # that fills an integer or a list is not conformant. Only `MessageStart` carries free
+  # identity today; a delta without it falls through.
+  defp assert_identity(%StreamDelta.MessageStart{id: id, model: model}, label) do
+    for {field, value} <- [{"id", id}, {"model", model}] do
+      assert is_nil(value) or is_binary(value),
+             "#{label} StreamDelta.MessageStart #{field} must be a string or nil, " <>
+               "got: #{inspect(value)}"
+    end
+
+    :ok
+  end
+
+  defp assert_identity(_delta, _label), do: :ok
 end

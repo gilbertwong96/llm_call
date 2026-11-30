@@ -555,6 +555,18 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   end
 
   @impl true
+  # A malformed envelope is refused by name instead of raising out of `Access`, and instead of
+  # degrading to `%{}` — which would produce the all-nil delta that means "the provider
+  # announced no identity", conflating a broken payload with a legitimate absence.
+  def decode_stream_event(
+        %{"type" => "response.created", "response" => response},
+        %Config{},
+        %StreamState{}
+      )
+      when not is_nil(response) and not is_map(response) do
+    {:error, invalid_response("response.created response must be an object")}
+  end
+
   def decode_stream_event(
         %{"type" => "response.created"} = term,
         %Config{} = config,
