@@ -560,7 +560,10 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
         %Config{} = config,
         %StreamState{} = state
       ) do
-    {:ok, [Helpers.event(:message_start, nil, nil, term, config)], state}
+    response = term["response"] || %{}
+    delta = %StreamDelta.MessageStart{id: response["id"], model: response["model"]}
+
+    {:ok, [Helpers.event(:message_start, nil, delta, term, config)], state}
   end
 
   def decode_stream_event(%{"type" => "response.in_progress"}, %Config{}, %StreamState{} = state) do

@@ -46,6 +46,15 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     events
   end
 
+  test "response.created carries the response id and model" do
+    events = stream_events(Fx.text_stream())
+
+    assert Enum.at(events, 0).delta == %LlmCall.StreamDelta.MessageStart{
+             id: "resp_1",
+             model: "gpt-4.1"
+           }
+  end
+
   test "a reasoning or argument delta whose payload is not a string is rejected" do
     {:ok, state} = Responses.init_stream(text_request(), %Config{})
 
