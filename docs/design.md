@@ -1661,12 +1661,7 @@ conformance assertions run over every adapter this package ships.
   capability error.
 - Unknown provider blocks are retained as `Content.Raw`; full response raw is
   retained only when `capture_raw` requests it.
-- The canonical IR is versioned; breaking changes require a major release,
-  except one recorded case: `0.4.1` moved `:message_start`'s delta from `nil` to
-  `%StreamDelta.MessageStart{}` in a patch, because the previous value carried no
-  information, so the only code it can break is code matching on that `nil`. The
-  entry sits under `### Breaking changes` in the CHANGELOG, where the exception and
-  its cost are stated.
+- The canonical IR is versioned; breaking changes require a major release.
 - `raw` data is never part of the stable cross-provider contract; it is a
   best-effort escape hatch.
 - New provider capabilities should be added through provider options before

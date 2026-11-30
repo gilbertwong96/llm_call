@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
-## 0.4.1 - 2026-11-30
+## 0.5.0 - 2026-11-30
 
 ### Breaking changes
 
@@ -21,11 +21,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `%LlmCall.StreamDelta.MessageStart{}` instead, with `nil` fields for identity the protocol
   cannot know; conformance also checks that `id` and `model` are strings or `nil`, as `@type`
   says.
-- This ships as a patch rather than under a major version, against
-  `docs/design.md` §18's "breaking changes require a major release". The exception is
-  deliberate: the previous delta was always `nil`, so the only consumers it can affect are
-  those matching on that `nil`, and a minor bump would force every `~> 0.4.0` pin to move for
-  a correction of a field that carried no information.
 
 ### Added
 
