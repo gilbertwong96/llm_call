@@ -44,10 +44,11 @@ defmodule LlmCall.Conformance do
     tool_call_start: [StreamDelta.ToolCall],
     tool_call_delta: [StreamDelta.ToolCall],
     tool_call_stop: [StreamDelta.ToolCall],
+    message_start: [StreamDelta.MessageStart],
     message_delta: [StreamDelta.MessageDelta, StreamDelta.Raw]
   }
 
-  @delta_free [:message_start, :content_start, :content_stop, :message_stop]
+  @delta_free [:content_start, :content_stop, :message_stop]
 
   @delta_any [:error]
 

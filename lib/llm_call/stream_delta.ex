@@ -59,6 +59,21 @@ defmodule LlmCall.StreamDelta.MessageDelta do
   defstruct [:stop_reason, :usage]
 end
 
+defmodule LlmCall.StreamDelta.MessageStart do
+  @moduledoc """
+  The response identity a provider announced before its first delta.
+
+  A `nil` field means *the provider did not announce it on the stream*, which is not the
+  same as unknown: a caller that needs the model for the request it is about to send already
+  has it. Bedrock keeps the request id in an HTTP header, not in the stream, so it reports
+  neither.
+  """
+
+  @type t :: %__MODULE__{id: String.t() | nil, model: String.t() | nil}
+
+  defstruct [:id, :model]
+end
+
 defmodule LlmCall.StreamDelta.Raw do
   @moduledoc "A provider payload the codec did not map to a canonical delta."
 

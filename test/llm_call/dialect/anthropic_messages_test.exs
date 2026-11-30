@@ -901,6 +901,15 @@ defmodule LlmCall.Dialect.AnthropicMessagesTest do
   end
 
   describe "stream" do
+    test "message_start carries the response id and model" do
+      {_state, events} = run_stream(Fx.text_stream())
+
+      assert Enum.at(events, 0).delta == %LlmCall.StreamDelta.MessageStart{
+               id: "msg_1",
+               model: "claude-sonnet-4-5"
+             }
+    end
+
     test "text stream emits start, deltas, message delta and stop" do
       {_state, events} = run_stream(Fx.text_stream())
 

@@ -869,8 +869,9 @@ defmodule LlmCall.Dialect.Anthropic.Messages do
   defp stream_events(%{"type" => "message_start"} = term, config, data) do
     message = term["message"] || %{}
     data = %{data | usage: merge_usage(data.usage, message["usage"])}
+    delta = %StreamDelta.MessageStart{id: message["id"], model: message["model"]}
 
-    {[Helpers.event(:message_start, nil, nil, term, config)], data}
+    {[Helpers.event(:message_start, nil, delta, term, config)], data}
   end
 
   defp stream_events(%{"type" => "content_block_start"} = term, config, data) do
