@@ -103,7 +103,78 @@ Not in it, and deliberately: signed WebSocket or bidirectional streaming, creden
 resolution (still a non-goal, design §4), and internationalised hosts (refused with a
 punycode hint).
 
-## 4. Further operation families
+## 4. Delivered in 0.4
+
+The HTTP layer stopped treating every endpoint the same. Three changes, one of them
+breaking:
+
+- Two pools chosen by scheme, which is curl's rule: `LlmCall.Finch.HTTP2` for `https://`
+  (`count: 1`, a 30 s keep-alive PING, one connection multiplexing) and
+  `LlmCall.Finch.HTTP1` for `http://` (`size: 50`). The single HTTP/1 pool named
+  `LlmCall.Finch` is gone. The split exists because HTTP/2 over plaintext is h2c prior
+  knowledge — `PRI * HTTP/2.0` to Ollama gets nothing — so one rule cannot serve both.
+- A provider may override with `pool: :http1 | :http2 | <Finch options>`, and
+  `http_opts: [name: MyPool]` still wins. The declaration is a per-origin entry on the
+  instance the scheme already chose, so two providers on one origin share a pool and the
+  first declaration is the one in force.
+- `config :llm_call, :pools` keys on the pool name and merges onto the library's shape
+  rather than being handed to `Finch.start_link/1` as-is. A key naming neither pool is
+  rejected at boot, because Finch would accept it and start a pool no request reaches.
+
+Measured, not assumed: eight concurrent calls against a host that answers h2 took
+1040–1081 ms over HTTP/1 (serialised) and 142–160 ms over one HTTP/2 connection. Those
+are wall times for unauthenticated requests, so they measure the transport, not the
+provider.
+
+Two pieces came with it, both for the case the scheme rule gets wrong:
+
+- `LlmCall.Protocol.downgrade/2` corrects one origin whose ALPN offers only `http/1.1`.
+  Finch fixes a pool's module when it starts, so there is no per-connection negotiation
+  and such a host fails every request after waiting out `:pool_timeout`. The correction
+  is explicit and per-origin; it stops that origin's pool, so it interrupts what is in
+  flight, and an origin already on HTTP/1 is left running so a caller correcting on every
+  failure converges instead of killing a healthy pool.
+- `LlmCall.PoolRegistry` holds the rule those two depend on: a record exists only if this
+  library configured the pool that is running. `decide/2` is a pure function over the two
+  things that can be known — is there a pool, and what was recorded — because keeping that
+  rule in three private functions across two modules is what let two of them interact
+  badly (design §27.7).
+
+Errors changed in the same release: an exhausted HTTP/1 pool is `reason: :pool_timeout`
+with `retryable?: true` rather than an opaque `:exception`, and Finch's HTTP/2 connection
+reasons (`:disconnected`, `:connection_closed`, `:pool_not_available`, …) are retryable,
+against a previous classification that told callers a new attempt could not help.
+
+Not in it, and deliberately: per-origin entries in `config :llm_call, :pools` (that
+config names a pool, not an origin; tuning one endpoint is a provider's `pool:`), and a
+protocol-preference setting. The scheme is the rule, and `pool:` is the override.
+
+## 5. Delivered in 0.5
+
+Two additions and one break:
+
+- `%LlmCall.Content.Raw{}` is accepted in `system:` on the codecs whose protocol has a
+  block shape for one — Anthropic and Gemini — which is what makes an Anthropic
+  prompt-cache breakpoint reachable on the stable prefix. That cache is opt-in, so without
+  a breakpoint its counters read zero. OpenAI Chat, OpenAI Responses and Bedrock Converse
+  refuse the raw part in that field the same way they already refused it in a message, and
+  the error names the field instead of the encoder crashing.
+- `:message_start` carries `%LlmCall.StreamDelta.MessageStart{id, model}`, the response
+  identity the provider announced before its first delta. This is the break: the delta was
+  `nil`, so a consumer matching that has to match the struct. Bedrock emits it with both
+  fields `nil` — its request id travels in an HTTP header, not the stream — and `nil` means
+  "the provider did not announce it here", not "the codec forgot".
+- `LlmCall.Conformance` enforces the delta's module *and* that `id` and `model` are strings
+  or `nil`. The struct alone was not the contract, and an out-of-tree codec that still
+  emits `nil` now fails the suite.
+
+Not in it, and deliberately: OpenAI Chat and Gemini still surface no identity on the
+stream. Both repeat it on every chunk — `id`/`model`, `modelVersion`/`responseId` — and
+mapping it would mean starting to emit `:message_start` on two protocols that never did,
+which is a new event rather than a new field on an existing one. Reading `Response.id`
+from a buffered call is how to get it there today.
+
+## 6. Further operation families
 
 0.1 ships two operation families — completion (`LlmCall.Codec`) and media generation
 with its long-running operations (`LlmCall.Media.Codec`) — plus the Responses
@@ -111,7 +182,7 @@ WebSocket transport. Further families follow the same rule as design §25.3.1: *
 operation is a new IR plus a codec behaviour**, and never a new field on `Request`.
 Adding one is therefore additive and does not disturb the IR contract.
 
-### 4.1 What a family costs
+### 6.1 What a family costs
 
 A codec is small; the fixed cost per family is what surrounds it, and it multiplies per
 provider:
@@ -132,7 +203,7 @@ That cost model is the reason the order below exists: breadth is the wrong thing
 first. The library's claim is a verifiable wire contract, not "every model in every
 modality"; a full-client library already occupies that ground.
 
-### 4.2 Prerequisite: parameterise the family
+### 6.2 Prerequisite: parameterise the family
 
 Completion and media are currently two hand-written pipelines: two behaviours, two
 adapter macros, two conformance skeletons, two client surfaces. Writing a third and
@@ -141,14 +212,14 @@ fourth family by hand multiplies that plumbing. Before family #3, one refactor t
 skeleton, client entry points — with media as its first instance. That is a
 reorganisation, not a feature, and it belongs in a 0.x minor.
 
-### 4.3 Order and verdict
+### 6.3 Order and verdict
 
 | Operation | Canonical shape | New family | Demand | Plan |
 | --- | --- | --- | --- | --- |
 | Embeddings | `{model, input, dimensions?}` → vectors + usage | yes, small | highest: a conversation library is almost always paired with a vector store | next minor, with rerank |
 | Rerank | `{model, query, documents, top_n?}` → ordered scores | shares the vector family | medium, narrow vendor set | next minor |
-| Speech | text in, media bytes out | media-shaped | medium-low | 0.3 |
-| Transcription | bytes in, text and segments out; needs the multipart boundary the transport deliberately does not own (design §23.7) | yes | medium | 0.3, once that boundary has a design |
+| Speech | text in, media bytes out | media-shaped | medium-low | after the family refactor (6.2) |
+| Transcription | bytes in, text and segments out; needs the multipart boundary the transport deliberately does not own (design §23.7) | yes | medium | after the family refactor, once that boundary has a design |
 | OCR | image or file in, text out | **no**: `Content.Image` and `Content.File` in a chat request already express it for every multimodal codec | low | documentation; a dedicated endpoint only on demand |
 | Evaluation | "answer named questions about this text/JSON" | **no**: it is an upper-layer abstraction built on chat or structured output, not a provider endpoint | low | never in core |
 
@@ -157,7 +228,14 @@ takes the same `{:sigv4, ...}` declaration and the same client, so the family's 
 there is the codec alone. That is the concrete argument for the auth seam having been
 the right one to build before a third operation family.
 
-### 4.4 Criteria for adding a family
+The order stands; the releases did not. 0.2 through 0.5 added no operation family: they
+spent their budget making the existing layers' contracts true — stream termination and
+validation (0.2), signing and a fifth adapter with its binary framing (0.3), the HTTP
+transport's two-pool shape and the error vocabulary that makes its failures legible
+(0.4), and a raw block in `system:`, which is how a cache breakpoint reaches the stable
+prefix (0.5). The table above is therefore an order, not a schedule.
+
+### 6.4 Criteria for adding a family
 
 A family enters the core only when all three hold:
 
