@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Fixed
+
+- The README's `config :llm_call, :pools` examples used keys the code rejects: a `:default`
+  entry, and origin strings such as `"https://api.deepseek.com"`. Only `LlmCall.Finch.HTTP1`
+  and `LlmCall.Finch.HTTP2` are accepted, so following those three examples failed at boot.
+  They now show a shape that starts, and per-origin tuning is attributed to a provider's
+  `pool:`, which is the mechanism that actually does it.
+
 ## 0.4.0 - 2026-11-29
 
 ### Breaking changes

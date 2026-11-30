@@ -324,12 +324,17 @@ only protocol where one connection multiplexes — `count: 1` carries as many
 concurrent requests as the server's `max_concurrent_streams`, where an HTTP/1 pool
 of `size: 1` serialises them.
 
-`size` is ignored on HTTP/2. If you want an HTTP/1 pool instead — a self-hosted
-gateway, an internal service — say so:
+The same `count: 1` is also the blast radius: one connection carries every stream to
+that origin, so a reset or a silently dropped socket ends them together. `count: 2`
+is the knob for isolation — see [Settings that suit streaming](#settings-that-suit-streaming).
+
+`size` is ignored on HTTP/2. If you want HTTP/1 for the `https://` origins — a
+self-hosted gateway, an internal service — set it on the pool those origins route to.
+The key names the **destination**, and `:protocols` decides the wire protocol:
 
 ```elixir
 # config/runtime.exs
-config :llm_call, pools: %{default: LlmCall.Application.h1_pool_opts()}
+config :llm_call, pools: %{LlmCall.Finch.HTTP2 => LlmCall.Application.h1_pool_opts()}
 ```
 
 An HTTP/1 pool has no multiplexing, so **`size: 50` is a hard ceiling on concurrent
@@ -338,13 +343,13 @@ for your deployment:
 
 ```elixir
 config :llm_call,
-  pools: %{default: [size: 200, count: 4, protocols: [:http1]]}
+  pools: %{LlmCall.Finch.HTTP2 => [size: 200, count: 4, protocols: [:http1]]}
 ```
 
-The map is handed to `Finch.start_link/1` unchanged, so `:protocols`, `:conn_opts`,
-per-origin keys and the `:http2` settings all work. It is read at boot, not at
-compile time — which is why this is a map and not one number: the two protocols
-count differently.
+The entry is merged onto that pool's shape — your keys win, nested sections merge — and
+handed to `Finch.start_link/1`, so `:protocols`, `:conn_opts`, `:size`, `:count` and the
+`:http2` settings all work. It is read at boot, not at compile time, so
+`config/runtime.exs` can set it.
 
 On an HTTP/1 pool, when every connection is checked out a request queues for
 `:pool_timeout` (Finch's default: 5 s) and then fails with `reason: :pool_timeout`,
@@ -362,16 +367,26 @@ Nothing in the library knows which protocol the pool speaks — Finch decides fr
 # config/runtime.exs
 config :llm_call,
   pools: %{
-    "https://api.deepseek.com" => [count: 1, protocols: [:http2]],
-    default: [size: 50]
+    LlmCall.Finch.HTTP2 => [count: 1, protocols: [:http2]],
+    LlmCall.Finch.HTTP1 => [size: 50]
   }
 ```
 
-A string key matches the request origin (scheme, host and port — a trailing slash
-is normalised away). `:default` is optional: an origin with no entry of its own
-falls back to it, and with no `:default` at all it falls back to Finch's built-in
-default (`size: 50`, `count: 1`, `protocols: [:http1]`). That fallback is easy to
-miss, so list `:default` explicitly when you are relying on it.
+This key names **one of the library's two pools**, not an origin: `LlmCall.Finch.HTTP2`
+is what `https://` routes to and `LlmCall.Finch.HTTP1` is what `http://` does. Anything
+else is rejected at boot, because Finch would accept it and start a pool no request ever
+reaches. Tuning a single origin is a different mechanism — declare it on that provider:
+
+```elixir
+use LlmCall.Provider,
+  base_url: "https://api.deepseek.com",
+  auth: :bearer,
+  codecs: [chat: LlmCall.Dialect.OpenAI.Chat],
+  pool: [count: 2]
+```
+
+That registers a per-origin entry on the instance the scheme already chose, and an origin
+without one falls back to its instance's shape.
 
 An HTTP/2 pool multiplexes: `count: 1` carries as many concurrent requests as the
 server's `max_concurrent_streams`, where an HTTP/1 pool of `size: 1` serialises
@@ -389,6 +404,27 @@ connection dropped or has not been established yet, which a new attempt fixes.
 endpoint fails as a `:transport` error instead of degrading. `[:http1, :http2]`
 negotiates, but Finch documents that such a pool does **not** multiplex, so it is a
 compatibility setting, not an HTTP/2 one.
+
+That makes `[:http1, :http2]` the setting for a proxy or gateway that restricts the
+HTTP version: Mint negotiates over ALPN, so one configuration reaches an HTTP/1.1
+endpoint and an HTTP/2 one without being told which. Scope it to that origin rather
+than turning it on globally — a provider declaration is enough:
+
+```elixir
+use LlmCall.Provider,
+  base_url: "https://llm-gateway.internal",
+  auth: :bearer,
+  codecs: [chat: LlmCall.Dialect.OpenAI.Chat],
+  pool: [protocols: [:http1, :http2]]
+```
+
+Two costs, both worth knowing before reaching for it. The pool does not multiplex,
+and Finch picks `HTTP1.Pool` for any list containing `:http1` — a membership test, so
+list order decides nothing. It is also reported to fail on request bodies above
+64 KB ([finch#265](https://github.com/sneako/finch/issues/265), still open), which a
+long conversation or an inline image can reach; if that is your traffic, keep
+`[:http2]` on endpoints you know speak h2 and give the one that does not
+`pool: [:http1]`.
 
 [A `DeepSeek` example](https://github.com/gilbertwong96/llm_call/blob/main/examples/deepseek.ex)
 runs this way: an OpenAI-compatible endpoint that answers over HTTP/2.
@@ -486,9 +522,18 @@ models; it is per-chunk, so a large value does not by itself let a call run fore
     Finch notices. It is not usually necessary — Finch detects a closed connection
     and reconnects rather than failing the request — but it avoids paying for the
     detection on every burst after a quiet period.
+  * `count:` on the HTTP/2 pool if losing every in-flight stream at once costs you
+    more than a spare handshake. `count: 1` is **one TCP connection** per origin, and
+    HTTP/2 multiplexes every concurrent request onto it: a reset, a NAT that drops the
+    socket silently, or a load balancer cycling the backend ends all of them at the
+    same moment. The keep-alive PING above makes that death *visible*; it does not
+    spread the damage. `count: 2` keeps two independent connections, so a dead one
+    costs only the requests already on it. It is not free — each connection is its own
+    handshake and its own `max_concurrent_streams` budget. `size` is ignored here;
+    `count` is the knob.
 
 **What is left at Finch's default on purpose.** `size`/`count`: capacity is a
-deployment's business, not a library's (see [Pool size](#pool-size)).
+deployment's business, not a library's (see [The default pool](#the-default-pool)).
 `size`, `count` and `protocols` interplay is documented there.
 
 ## Telemetry
