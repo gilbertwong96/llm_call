@@ -300,7 +300,13 @@ shape and normalizes it, so no adapter module is needed. `json_library:` is the
 single configuration key, matching Phoenix.
 
 `json_library` and `capture_raw` are read with `Application.compile_env/3`;
-changing them requires recompiling the library. Per-client `json_library:`,
+changing them requires recompiling the library with
+`mix deps.compile llm_call --force`, or the previous module stays in force. The
+key does not belong in `config/runtime.exs`: a release aborts at boot, and under
+`mix run` the compiled default quietly stays in force while
+`Application.get_env/2` reports the new module. Configuring
+`json_library: Torque` also means adding Torque to your own dependencies; this
+library depends on no JSON implementation. Per-client `json_library:`,
 `capture_raw:` (through `LlmCall.Config.new/1`) and provider declarations still
 override them without touching the compiled default. An explicit
 `%LlmCall.Config{}` uses the compiled default for both.

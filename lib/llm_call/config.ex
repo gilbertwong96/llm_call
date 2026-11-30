@@ -15,6 +15,11 @@ defmodule LlmCall.Config do
   Both are read with `Application.compile_env/3`, so changing them recompiles
   the library; a `%LlmCall.Config{}` built with `new/1` overrides them per
   client without touching the compiled default.
+
+  Recompiling means `mix deps.compile llm_call --force`; skipping it leaves the
+  previous module in force. Setting the key only in `config/runtime.exs` does
+  not work: a release aborts at boot, and under `mix run` the compiled default
+  quietly stays in force while `Application.get_env/2` reports the new module.
   """
 
   @type t :: %__MODULE__{
