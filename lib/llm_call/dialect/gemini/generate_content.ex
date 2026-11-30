@@ -129,7 +129,7 @@ defmodule LlmCall.Dialect.Gemini.GenerateContent do
              &validate_tool_spec/1,
              &validate_tool_choice/2
            ),
-         :ok <- Helpers.validate_system(request.system, @codec),
+         :ok <- Helpers.validate_system(request.system, @codec, raw?: true),
          :ok <- validate_parts(request.messages, config.json) do
       validate_provider_options(request, config)
     end
@@ -171,7 +171,13 @@ defmodule LlmCall.Dialect.Gemini.GenerateContent do
   end
 
   defp encode_system(parts) when is_list(parts) do
-    %{"parts" => Enum.map(parts, fn %Content.Text{text: text} -> %{"text" => text} end)}
+    %{
+      "parts" =>
+        Enum.map(parts, fn
+          %Content.Text{text: text} -> %{"text" => text}
+          %Content.Raw{data: %{} = data} -> data
+        end)
+    }
   end
 
   defp encode_part(%Content.Text{text: text}, _json), do: %{"text" => text}

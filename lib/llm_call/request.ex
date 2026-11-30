@@ -3,16 +3,18 @@ defmodule LlmCall.Request do
   A provider-neutral completion request.
 
   `system` stays here rather than becoming a message because providers place it
-  differently (leading message, top-level field, or instruction field). It is
-  text-only: no protocol accepts a non-text system block, so a wider type would
-  promise what validation refuses.
+  differently (leading message, top-level field, or instruction field). It is text,
+  plus `Content.Raw` where the codec accepts a raw block: Anthropic and Gemini do,
+  and that is how a cache breakpoint is placed on the stable prefix. The codecs
+  whose protocol has no block shape for it refuse the raw part in this field the
+  same way they refuse it in a message, so the rule is one rule.
 
   `provider_options` is keyed by provider namespace and is for features the
   canonical layer cannot express. `params` covers the sampling and length
   controls providers share.
   """
 
-  @type system :: nil | String.t() | [LlmCall.Content.Text.t()]
+  @type system :: nil | String.t() | [LlmCall.Content.Text.t() | LlmCall.Content.Raw.t()]
 
   @type tool_choice ::
           :auto

@@ -549,21 +549,35 @@ defmodule LlmCall.Dialect.Helpers do
     do: error(codec, "#{label} source must be a non-empty string or tagged string")
 
   @doc """
-  Validates the system field: `nil`, a string, or a list of text parts.
-  """
-  @spec validate_system(LlmCall.Request.system(), codec()) :: :ok | {:error, Error.t()}
-  def validate_system(nil, _codec), do: :ok
-  def validate_system(text, _codec) when is_binary(text), do: :ok
+  Validates the system field: `nil`, a string, or a list of content parts.
 
-  def validate_system(parts, codec) when is_list(parts) do
+  A list carries `Content.Text` parts, and `Content.Raw` when the codec says so with
+  `raw?: true` — the escape hatch a protocol needs before a caller can place something the
+  IR has no field for, such as a cache breakpoint. A codec that refuses `Content.Raw` in a
+  message refuses it here too, and says so for the system field rather than crashing in its
+  encoder.
+  """
+  @spec validate_system(LlmCall.Request.system(), codec(), keyword()) ::
+          :ok | {:error, Error.t()}
+  def validate_system(system, codec, opts \\ [])
+
+  def validate_system(nil, _codec, _opts), do: :ok
+  def validate_system(text, _codec, _opts) when is_binary(text), do: :ok
+
+  def validate_system(parts, codec, opts) when is_list(parts) do
+    raw? = Keyword.get(opts, :raw?, false)
+
     first_error(parts, fn
       %Content.Text{text: text} when is_binary(text) -> :ok
       %Content.Text{} -> error(codec, "system text part requires text")
+      %Content.Raw{} when not raw? -> error(codec, "raw content is not supported in a request")
+      %Content.Raw{data: %{}} -> :ok
+      %Content.Raw{} -> error(codec, "raw content requires a map payload")
       _part -> error(codec, "system only supports text parts")
     end)
   end
 
-  def validate_system(_system, codec),
+  def validate_system(_system, codec, _opts),
     do: error(codec, "system must be a string or a list of content parts")
 
   @doc """

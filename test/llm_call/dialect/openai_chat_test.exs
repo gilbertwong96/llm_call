@@ -1103,5 +1103,16 @@ defmodule LlmCall.Dialect.OpenAIChatTest do
     test "capabilities declare text output only" do
       assert Chat.capabilities(text_request(), %Config{}).modalities == [:text]
     end
+
+    test "a raw system part is rejected, as it is in a message" do
+      # OpenAI Chat refuses `Content.Raw` outright, so the system field refuses it too — the
+      # same rule, stated for the field rather than left to crash in the encoder.
+      system = [%Content.Raw{type: "text", data: %{"text" => "tail"}}]
+
+      assert {:error, %Error{kind: :validation, message: message}} =
+               Chat.validate_request(text_request(system: system), %Config{})
+
+      assert message =~ "raw content is not supported in a request"
+    end
   end
 end

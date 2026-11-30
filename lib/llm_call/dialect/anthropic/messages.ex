@@ -88,7 +88,7 @@ defmodule LlmCall.Dialect.Anthropic.Messages do
              &validate_tool_spec/1,
              &validate_tool_choice/2
            ),
-         :ok <- Helpers.validate_system(request.system, @codec),
+         :ok <- Helpers.validate_system(request.system, @codec, raw?: true),
          :ok <- validate_system_whitespace(request.system),
          :ok <- validate_parts(request.messages, config.json) do
       validate_provider_options(request, config)
@@ -119,7 +119,10 @@ defmodule LlmCall.Dialect.Anthropic.Messages do
   defp encode_system(text) when is_binary(text), do: text
 
   defp encode_system(parts) when is_list(parts) do
-    Enum.map(parts, fn %Content.Text{text: text} -> %{"type" => "text", "text" => text} end)
+    Enum.map(parts, fn
+      %Content.Text{text: text} -> %{"type" => "text", "text" => text}
+      %Content.Raw{data: %{} = data} -> data
+    end)
   end
 
   defp encode_message(%Message{role: role, content: content}, json) do

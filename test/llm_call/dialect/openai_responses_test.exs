@@ -591,4 +591,15 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
              streaming: true
            } = Responses.capabilities(text_request(), %Config{})
   end
+
+  test "a raw system part is rejected, because instructions is a string" do
+    # `instructions` has no block shape to carry a provider block, so the escape hatch is
+    # refused here rather than flattened into text or crashing on a missing `:text` key.
+    system = [%Content.Raw{type: "text", data: %{"text" => "tail"}}]
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(text_request(system: system), %Config{})
+
+    assert message =~ "raw content is not supported in a request"
+  end
 end

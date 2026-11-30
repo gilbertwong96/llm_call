@@ -1105,14 +1105,36 @@ defmodule LlmCall.Dialect.AnthropicMessagesTest do
       refute Map.has_key?(encode(text_request(system: [])).body, "system")
     end
 
-    test "raw blocks are rejected in the system field" do
-      system = [%Content.Raw{type: "text", data: %{"type" => "text", "text" => "x"}}]
+    test "a raw system block is passed through, so a cache breakpoint can be placed" do
+      # Anthropic's prompt cache is opt-in: `cache_control` has to sit on a block, and the
+      # system prompt is where the stable prefix ends. The IR has no field for a breakpoint,
+      # so `Content.Raw` is the escape hatch — the same one a message block already uses.
+      system = [
+        %Content.Text{text: "long instructions"},
+        %Content.Raw{
+          type: "text",
+          data: %{
+            "type" => "text",
+            "text" => "tail",
+            "cache_control" => %{"type" => "ephemeral"}
+          }
+        }
+      ]
 
-      assert {:error, %Error{kind: :validation}} =
+      assert %{"system" => [%{"text" => "long instructions"}, cached]} =
+               encode(text_request(system: system)).body
+
+      assert cached["cache_control"] == %{"type" => "ephemeral"}
+      assert cached["text"] == "tail"
+    end
+
+    test "a raw system block without a map payload is still rejected" do
+      system = [%Content.Raw{type: "text"}]
+
+      assert {:error, %Error{kind: :validation, message: message}} =
                Messages.validate_request(text_request(system: system), %Config{})
 
-      assert {:error, %Error{kind: :validation}} =
-               Messages.encode_request(text_request(system: system), %Config{})
+      assert message =~ "requires a map payload"
     end
   end
 

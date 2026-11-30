@@ -1266,5 +1266,20 @@ defmodule LlmCall.Dialect.GeminiGenerateContentTest do
       assert GenerateContent.capabilities(text_request(), %Config{}).modalities ==
                [:text, :image]
     end
+
+    test "a raw system part is passed through into systemInstruction" do
+      # Gemini takes arbitrary parts, and its message parts already accept `Content.Raw`, so
+      # the system field does too — one rule for both, which is what the shared validator
+      # now says.
+      system = [
+        %Content.Raw{
+          type: "text",
+          data: %{"text" => "tail", "cache_control" => %{"type" => "ephemeral"}}
+        }
+      ]
+
+      assert %{"parts" => [part]} = encode(text_request(system: system)).body["systemInstruction"]
+      assert part["cache_control"] == %{"type" => "ephemeral"}
+    end
   end
 end

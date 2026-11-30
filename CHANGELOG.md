@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `%LlmCall.Content.Raw{}` is accepted in `system:` on the codecs whose protocol has a block
+  shape for it — Anthropic and Gemini — which is what makes a prompt-cache breakpoint
+  reachable on the stable prefix. Anthropic's cache is opt-in: `cache_control` has to sit on
+  a block, and the system prompt is where the prefix ends. OpenAI Chat, OpenAI Responses and
+  Bedrock Converse refuse the raw part in this field the same way they already refuse it in a
+  message, and the error names the field instead of the encoder crashing.
+
 ### Fixed
 
 - The README's `config :llm_call, :pools` examples used keys the code rejects: a `:default`

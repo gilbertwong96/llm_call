@@ -325,8 +325,10 @@ Fields:
 
 - `model` — provider/model identifier as understood by the selected protocol
   and endpoint.
-- `system` — `nil`, a string, or a list of text parts. The codec decides where
-  it belongs in the provider request.
+- `system` — `nil`, a string, or a list of parts: text, plus a raw block on the
+  codecs whose protocol has a block shape for one (Anthropic and Gemini), which is
+  how a cache breakpoint reaches the stable prefix. The codec decides where it
+  belongs in the provider request.
 - `messages` — user/assistant turns. Tool results are content parts, not a
   mandatory `:tool` role.
 - `tools` — optional tool entries. Three forms mix freely in one list: a
@@ -469,6 +471,13 @@ differs:
 - Anthropic: top-level `system`
 - Gemini: `systemInstruction`
 - Bedrock Converse: top-level `system`
+
+Placement is not the only difference. OpenAI Responses' `instructions` is a
+string, so a raw block has nowhere to go there, and OpenAI Chat and Bedrock
+Converse refuse `Content.Raw` in a message as well. Anthropic and Gemini accept
+it in both places. That is why `Helpers.validate_system/3` takes `raw?:`
+instead of deciding once for every codec: a shape the IR admits is still the
+codec's call to encode or refuse.
 
 Tool results are content parts inside a user message — a `%LlmCall.ToolResult{}`
 with `call_id`, `name`, `content` (a string or text parts) and `is_error`.

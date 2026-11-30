@@ -588,6 +588,17 @@ defmodule LlmCall.Dialect.Bedrock.ConverseTest do
     assert message =~ "filename"
   end
 
+  test "a raw system part is rejected, as it is in a message" do
+    # Converse's ":system" is a list of text blocks here. `Content.Raw` is refused for
+    # messages already; refusing it for the system field makes the rule the same in both.
+    raw = %Content.Raw{type: "text", data: %{"text" => "tail"}}
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Converse.validate_request(request("m", system: [raw]), %Config{})
+
+    assert message =~ "raw content is not supported in a request"
+  end
+
   defp user_turn(part), do: [%Message{role: :user, content: [part]}]
 
   defp content_parts(encoded) do
