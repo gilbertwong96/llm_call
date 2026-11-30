@@ -78,6 +78,16 @@ defmodule LlmCall.Dialect.Bedrock.ConverseStreamTest do
              decode!(frame("messageStart", %{"role" => "assistant"}), start_state())
   end
 
+  test "messageStart carries an all-nil identity delta" do
+    # Converse keeps the request id in an HTTP header and does not announce the model on the
+    # stream, so the delta exists with both fields nil: the category is uniform across
+    # codecs, the values are not. `nil` means "the provider did not announce it here".
+    assert {[%StreamEvent{type: :message_start, delta: delta}], _state} =
+             decode!(frame("messageStart", %{"role" => "assistant"}), start_state())
+
+    assert delta == %StreamDelta.MessageStart{id: nil, model: nil}
+  end
+
   test "a text block opens, streams deltas, and closes" do
     {[open], state} =
       decode!(

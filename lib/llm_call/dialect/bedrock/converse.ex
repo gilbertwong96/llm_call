@@ -286,7 +286,7 @@ defmodule LlmCall.Dialect.Bedrock.Converse do
   end
 
   defp stream_events("messageStart", term, config, data) do
-    {[Helpers.event(:message_start, nil, nil, term, config)], data}
+    {[Helpers.event(:message_start, nil, %StreamDelta.MessageStart{}, term, config)], data}
   end
 
   defp stream_events("contentBlockStart", term, config, data) do

@@ -55,8 +55,9 @@ defmodule LlmCall.Dialect.ConformanceTest do
     ]
   end
 
-  # Converse ships no streaming callbacks in this phase, so it runs the assertions
-  # that do not need them; `assert_capabilities/3` already proves the flag agrees.
+  # Converse has streaming callbacks and its own frame-level suite in
+  # `bedrock/converse_stream_test.exs`, but no chunk fixtures for the assertions here; it runs
+  # the ones that do not need them. `assert_capabilities/3` already proves the flag agrees.
   defp plain_codecs do
     [
       {LlmCall.Dialect.Bedrock.Converse, "anthropic.claude-3-5-sonnet-20241022-v2:0",
