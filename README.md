@@ -135,11 +135,14 @@ stream
 |> Stream.run()
 ```
 
-The library parses SSE and provider terminators. A streamed turn reports the response `id`
-and `model` the provider announced, on the `:message_start` event's
-`%LlmCall.StreamDelta.MessageStart{}` — with `nil` fields from a provider that announces
-them elsewhere, which is not the same as unknown. A failure while the body is being
-read raises `LlmCall.HTTP.Error`, whose `error/1` returns the canonical
+The library parses SSE and provider terminators. Anthropic and OpenAI Responses report the
+response `id` and `model` the provider announced, on the `:message_start` event's
+`%LlmCall.StreamDelta.MessageStart{}`; Bedrock Converse sends that event with both fields
+`nil`, because its request id travels in an HTTP header. OpenAI Chat and Gemini emit no
+`:message_start` — they repeat the identity on every chunk and the codec does not map it,
+so read `Response.id` from a buffered call instead. A `nil` field means the provider did not
+announce it on the stream, which is not the same as unknown. A failure while the body is
+being read raises `LlmCall.HTTP.Error`, whose `error/1` returns the canonical
 `%LlmCall.Error{}` with the HTTP status; `{:halt, acc}` from a reducer closes the
 connection. `complete/3` rejects `stream: true` rather than silently flipping it.
 
