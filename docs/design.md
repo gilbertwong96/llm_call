@@ -1279,7 +1279,8 @@ names it through `error/0`; that exception, and only that one, becomes an
 
 | Event type | Delta | Meaning |
 | --- | --- | --- |
-| `:message_start`, `:content_start`, `:content_stop`, `:message_stop` | none | structural |
+| `:message_start` | `%StreamDelta.MessageStart{id, model}` | identity the provider announced before any delta; all-`nil` when the provider reports none |
+| `:content_start`, `:content_stop`, `:message_stop` | none | structural |
 | `:text_delta` | `%StreamDelta.Text{text}` | answer text |
 | `:thinking_delta` | `%StreamDelta.Thinking{text, signature}` | reasoning text, or its signature |
 | `:tool_call_start` | `%StreamDelta.ToolCall{id, name, index}` | opens a call |

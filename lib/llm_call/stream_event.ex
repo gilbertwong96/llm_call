@@ -39,6 +39,7 @@ defmodule LlmCall.StreamEvent do
               stop_reason: LlmCall.stop_reason() | nil,
               usage: LlmCall.Usage.t() | nil
             }
+          | %LlmCall.StreamDelta.MessageStart{id: String.t() | nil, model: String.t() | nil}
           | %LlmCall.StreamDelta.Raw{data: map()}
 
   @type raw :: map() | nil

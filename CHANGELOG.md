@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.4.1 - 2026-11-30
+
 ### Added
 
 - `%LlmCall.Content.Raw{}` is accepted in `system:` on the codecs whose protocol has a block
@@ -14,6 +16,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a block, and the system prompt is where the prefix ends. OpenAI Chat, OpenAI Responses and
   Bedrock Converse refuse the raw part in this field the same way they already refuse it in a
   message, and the error names the field instead of the encoder crashing.
+
+### Changed
+
+- `:message_start` now carries a `%LlmCall.StreamDelta.MessageStart{id, model}` instead of a
+  `nil` delta: the response identity the provider announced before any delta. A codec that
+  cannot know it emits the struct with both fields `nil` — Bedrock keeps the request id in an
+  HTTP header, not in the stream — so the category is uniform while the values are not. A
+  consumer that matched `nil` on this delta has to match the struct; one that ignores the
+  delta needs no change.
 
 ### Fixed
 
