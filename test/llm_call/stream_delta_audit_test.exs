@@ -71,8 +71,6 @@ defmodule LlmCall.StreamDeltaAuditTest do
         model: "claude",
         chunks: LlmCall.Fixtures.AnthropicMessages.text_stream(),
         ignored: [
-          {0, ["message", "id"]},
-          {0, ["message", "model"]},
           # the later message_delta overwrites output_tokens; input_tokens is
           # load-bearing and is asserted in the protocol suite
           {0, ["message", "usage", "output_tokens"]},
@@ -87,8 +85,6 @@ defmodule LlmCall.StreamDeltaAuditTest do
         model: "claude",
         chunks: LlmCall.Fixtures.AnthropicMessages.tool_stream(),
         ignored: [
-          {0, ["message", "id"]},
-          {0, ["message", "model"]},
           {0, ["message", "usage", "output_tokens"]}
         ]
       },
@@ -101,9 +97,6 @@ defmodule LlmCall.StreamDeltaAuditTest do
           # this fixture has no message_delta, so the merged usage never surfaces;
           # the protocol suite's "a later usage delta keeps fields it omits" case
           # pins the merge
-          {0, ["message"]},
-          {0, ["message", "id"]},
-          {0, ["message", "model"]},
           {0, ["message", "usage"]},
           {0, ["message", "usage", "input_tokens"]},
           {0, ["message", "usage", "output_tokens"]},
