@@ -47,6 +47,24 @@ defmodule LlmCall.CallOptionsTest do
     assert TestHTTP.requests() == []
   end
 
+  test "stream/3 rejects an unknown transport before any request" do
+    for transport <- [:websocket, {:sse}, "sse"] do
+      assert {:error, %Error{kind: :validation, message: message}} =
+               LlmCall.stream(client(), request(), transport: transport)
+
+      assert message =~ "unknown transport"
+    end
+
+    assert TestHTTP.requests() == []
+  end
+
+  test "stream/3 accepts transport: :sse and stays lazy" do
+    assert {:ok, %LlmCall.Stream{}} = LlmCall.stream(client(), request(), transport: :sse)
+
+    # Both streams are built without a request; only reducing one issues it.
+    assert TestHTTP.requests() == []
+  end
+
   test "generate/3 rejects an unknown call option before any request" do
     assert {:error, %Error{kind: :validation, message: message}} =
              LlmCall.generate(client(), media_request(), codec: :chat, bogus: 1)

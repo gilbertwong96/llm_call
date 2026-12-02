@@ -118,6 +118,9 @@ defmodule LlmCall do
   return value is ignored, it cannot filter or replace events, and it is not
   called after the reducer halts.
 
+  `transport:` names how the call runs. It defaults to `:sse`, which opens nothing
+  until the returned stream is reduced; a later release adds the WebSocket form.
+
   A stream is not retryable once anything has been yielded: reducing it again issues
   the request again and yields every event from the first one, so a retry after a
   mid-stream `:transport` failure duplicates what the caller already has. See
@@ -128,12 +131,26 @@ defmodule LlmCall do
   def stream(client, request, opts \\ [])
 
   def stream(%Client{} = client, %LlmCall.Request{} = request, opts) do
-    request = %{request | stream: true}
-
-    with :ok <- validate_call_options(opts, [:on_event | @call_options]),
+    with :ok <- validate_call_options(opts, [:on_event, :transport | @call_options]),
          :ok <- validate_headers(opts[:headers]),
          :ok <- validate_on_event(opts[:on_event]),
-         {:ok, codec} <- fetch_codec(client, opts),
+         {:ok, transport} <- validate_transport(opts[:transport]) do
+      serve_stream(client, request, transport, opts)
+    end
+  end
+
+  def stream(client, request, _opts),
+    do:
+      {:error,
+       not_a_client_and_request(client, request, "%LlmCall.Client{}", "%LlmCall.Request{}")}
+
+  defp serve_stream(%Client{} = client, %LlmCall.Request{} = request, :sse, opts),
+    do: sse_stream(client, request, opts)
+
+  defp sse_stream(%Client{} = client, %LlmCall.Request{} = request, opts) do
+    request = %{request | stream: true}
+
+    with {:ok, codec} <- fetch_codec(client, opts),
          :ok <- require_callback(codec, :init_stream, 2),
          :ok <- require_callback(codec, :decode_stream_event, 3),
          :ok <- require_callback(codec, :finish_stream, 2),
@@ -154,11 +171,6 @@ defmodule LlmCall do
        }}
     end
   end
-
-  def stream(client, request, _opts),
-    do:
-      {:error,
-       not_a_client_and_request(client, request, "%LlmCall.Client{}", "%LlmCall.Request{}")}
 
   @doc """
   Submits a media generation request.
@@ -546,6 +558,15 @@ defmodule LlmCall do
   defp validate_on_event(other) do
     {:error, invalid("on_event: must be a 1-arity function, got: #{inspect(other)}", :validation)}
   end
+
+  # The value is the transport, so an unknown one is a mistake to report before a socket
+  # exists — the same rule as a misspelled `codec:`. `{:websocket, connection}` arrives in
+  # a later task; until then it is not accepted.
+  defp validate_transport(nil), do: {:ok, :sse}
+  defp validate_transport(:sse), do: {:ok, :sse}
+
+  defp validate_transport(other),
+    do: {:error, invalid("unknown transport #{inspect(other)}; accepted: :sse", :validation)}
 
   defp fetch_codec(%Client{} = client, opts) do
     name = Keyword.get(opts, :codec, @default_codec)
