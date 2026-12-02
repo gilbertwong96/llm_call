@@ -124,16 +124,24 @@ defmodule LlmCall do
   return value is ignored, it cannot filter or replace events, and it is not
   called after the reducer halts.
 
-  `transport:` names how the call runs. It defaults to `:sse`, which opens nothing
-  until the returned stream is reduced. `{:websocket, connection}` runs the call over a
-  `LlmCall.Dialect.OpenAI.Responses.Connection`: the lane's events must be reduced by the
-  process that called this function, `codec:` and `on_event:` do not apply to it, and
-  `client` must be the one that connection was started with, because the connection
-  supplies the credential and the Responses codec.
+  `transport:` names how the call runs.
 
-  A stream is not retryable once anything has been yielded: reducing it again issues
-  the request again and yields every event from the first one, so a retry after a
-  mid-stream `:transport` failure duplicates what the caller already has. See
+  `:sse`, the default, opens nothing until the returned `%LlmCall.Stream{}` is reduced.
+
+  The other form, `transport: {:websocket, connection}`, runs the call over a
+  `LlmCall.Dialect.OpenAI.Responses.Connection`. It is **not** lazy: the lane is created
+  and `response.create` is sent here, and the events are delivered to the calling
+  process, so a lane that is built and never reduced leaves its messages in that
+  process's mailbox. Reduce it in the process that called this function, once: a
+  `%Connection.Stream{}` is a one-shot cursor, and reducing it again blocks instead of
+  replaying. For a second response, call this function again; the previous lane id is not
+  reusable. `codec:`, `on_event:` and `headers:` do not apply to this transport — the
+  connection supplies the codec, delivers events itself, and owns the handshake — and
+  `client` must be the one the connection was started with.
+
+  A `%LlmCall.Stream{}` is not retryable once anything has been yielded: reducing it
+  again issues the request again and yields every event from the first one, so a retry
+  after a mid-stream `:transport` failure duplicates what the caller already has. See
   `LlmCall.Error` for the full statement.
   """
   @spec stream(Client.t(), LlmCall.Request.t(), keyword()) ::
@@ -167,24 +175,38 @@ defmodule LlmCall do
        do: websocket_stream(client, request, connection, opts)
 
   defp websocket_stream(%Client{} = client, %LlmCall.Request{} = request, connection, opts) do
-    with :ok <- reject_transport_option(opts, :codec),
-         :ok <- reject_transport_option(opts, :on_event),
+    with :ok <-
+           reject_transport_option(
+             opts,
+             :codec,
+             "the connection encodes with its own Responses codec"
+           ),
+         :ok <-
+           reject_transport_option(
+             opts,
+             :on_event,
+             "the connection delivers events to this process, with no hook before the reducer"
+           ),
+         :ok <-
+           reject_transport_option(
+             opts,
+             :headers,
+             "the handshake belongs to the connection, so pass headers: to Connection.start_link/1"
+           ),
          {:ok, conn_client} <- fetch_connection_client(connection),
          :ok <- same_client(client, conn_client) do
       Connection.create(connection, request, [])
     end
   end
 
-  # `create_lane/4` encodes with the Responses codec and has no `on_event` hook, so an
-  # option that cannot take effect is reported rather than dropped.
-  defp reject_transport_option(opts, key) do
-    if Keyword.has_key?(opts, key) do
+  # An option the WebSocket transport cannot honour is reported rather than dropped, the
+  # same rule the rest of this module follows for a knob a codec cannot express. The check
+  # is on the value, not on the key: `on_event: nil` and `headers: nil` are how a caller
+  # spells "none", and the SSE path accepts both.
+  defp reject_transport_option(opts, key, why) do
+    if Keyword.get(opts, key) != nil do
       {:error,
-       invalid(
-         "#{inspect(key)} does not apply to the websocket transport: the connection " <>
-           "encodes with its own codec and delivers events to the caller",
-         :validation
-       )}
+       invalid("#{inspect(key)} does not apply to the websocket transport: #{why}", :validation)}
     else
       :ok
     end

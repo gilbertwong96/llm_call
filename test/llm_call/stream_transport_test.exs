@@ -61,9 +61,10 @@ defmodule LlmCall.StreamTransportTest do
   end
 
   test "a lane failure raises WS.Error carrying the canonical error" do
-    # The `%LlmCall.Error{}` shape is the contract, not the exception module: the SSE path
-    # raises `HTTP.Error`, this one `WS.Error`, and `error/1` answers the same struct from
-    # both. `reconnect/1` interrupts an in-flight lane, which is how the error is produced.
+    # `:hold` sends only `response.created`, so the lane is still open when `reconnect/1`
+    # interrupts it. Against `:responses` the whole sequence can land first and the lane is
+    # gone, which makes this the test that flaps rather than the code.
+    TestWSServer.set_mode(:hold)
     connection = connect()
 
     assert {:ok, stream} =
@@ -130,6 +131,59 @@ defmodule LlmCall.StreamTransportTest do
              LlmCall.stream(client(), request(), transport: {:websocket, connection})
 
     assert message =~ "connection"
+  end
+
+  test "headers: does not apply to the websocket transport" do
+    connection = connect()
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             LlmCall.stream(
+               client(),
+               request(),
+               transport: {:websocket, connection},
+               headers: [{"x-beta", "1"}]
+             )
+
+    assert message =~ "start_link"
+    assert TestWSServer.frames() == []
+  end
+
+  test "on_event: nil and headers: nil are how a caller spells \"none\" and are accepted" do
+    # The SSE path accepts both, so a host that keeps one option list must not be refused
+    # by the transport switch for repeating that shape.
+    connection = connect()
+
+    assert {:ok, _stream} =
+             LlmCall.stream(
+               client(),
+               request(),
+               transport: {:websocket, connection},
+               on_event: nil,
+               headers: nil
+             )
+  end
+
+  test "a lane is a one-shot cursor, so reducing it again blocks" do
+    # The lane is created in this task, because the subscriber check ties the reduce to the
+    # process that asked for it. A second reduce has no messages left and no `:DOWN` to
+    # wait for, so it blocks; the documented recovery is a new `stream/3` call.
+    connection = connect()
+    # `TestWSServer.url/0` answers from the test process's dictionary, so the client is
+    # resolved here and only used inside the task.
+    conn_client = client()
+
+    task =
+      Task.async(fn ->
+        {:ok, stream} =
+          LlmCall.stream(conn_client, request(), transport: {:websocket, connection})
+
+        assert [_ | _] = Enum.to_list(stream)
+
+        length(Enum.to_list(stream))
+      end)
+
+    assert nil == Task.yield(task, 500), "the second reduce returned instead of blocking"
+    Task.shutdown(task, :brutal_kill)
   end
 
   test "the stream must be reduced by the process that asked for it" do
