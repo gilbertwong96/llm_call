@@ -51,6 +51,12 @@ defmodule LlmCall do
   alias LlmCall.{Client, Config, EncodedRequest, Error, Operation, StreamState, Telemetry, Tools}
   alias LlmCall.HTTP
 
+  # The WebSocket transport is the Responses connection, and naming it here is the one
+  # deliberate dialect reference in this module: `transport: {:websocket, connection}`
+  # takes that struct, so there is nothing to resolve by codec name until a second
+  # protocol has a WebSocket transport.
+  alias LlmCall.Dialect.OpenAI.Responses.Connection
+
   @default_codec :chat
 
   @call_options [:codec, :headers]
@@ -119,7 +125,11 @@ defmodule LlmCall do
   called after the reducer halts.
 
   `transport:` names how the call runs. It defaults to `:sse`, which opens nothing
-  until the returned stream is reduced; a later release adds the WebSocket form.
+  until the returned stream is reduced. `{:websocket, connection}` runs the call over a
+  `LlmCall.Dialect.OpenAI.Responses.Connection`: the lane's events must be reduced by the
+  process that called this function, `codec:` and `on_event:` do not apply to it, and
+  `client` must be the one that connection was started with, because the connection
+  supplies the credential and the Responses codec.
 
   A stream is not retryable once anything has been yielded: reducing it again issues
   the request again and yields every event from the first one, so a retry after a
@@ -127,7 +137,8 @@ defmodule LlmCall do
   `LlmCall.Error` for the full statement.
   """
   @spec stream(Client.t(), LlmCall.Request.t(), keyword()) ::
-          {:ok, LlmCall.Stream.t()} | {:error, Error.t()}
+          {:ok, LlmCall.Stream.t() | LlmCall.Dialect.OpenAI.Responses.Connection.Stream.t()}
+          | {:error, Error.t()}
   def stream(client, request, opts \\ [])
 
   def stream(%Client{} = client, %LlmCall.Request{} = request, opts) do
@@ -146,6 +157,65 @@ defmodule LlmCall do
 
   defp serve_stream(%Client{} = client, %LlmCall.Request{} = request, :sse, opts),
     do: sse_stream(client, request, opts)
+
+  defp serve_stream(
+         %Client{} = client,
+         %LlmCall.Request{} = request,
+         {:websocket, connection},
+         opts
+       ),
+       do: websocket_stream(client, request, connection, opts)
+
+  defp websocket_stream(%Client{} = client, %LlmCall.Request{} = request, connection, opts) do
+    with :ok <- reject_transport_option(opts, :codec),
+         :ok <- reject_transport_option(opts, :on_event),
+         {:ok, conn_client} <- fetch_connection_client(connection),
+         :ok <- same_client(client, conn_client) do
+      Connection.create(connection, request, [])
+    end
+  end
+
+  # `create_lane/4` encodes with the Responses codec and has no `on_event` hook, so an
+  # option that cannot take effect is reported rather than dropped.
+  defp reject_transport_option(opts, key) do
+    if Keyword.has_key?(opts, key) do
+      {:error,
+       invalid(
+         "#{inspect(key)} does not apply to the websocket transport: the connection " <>
+           "encodes with its own codec and delivers events to the caller",
+         :validation
+       )}
+    else
+      :ok
+    end
+  end
+
+  # A GenServer call on a dead process exits rather than returning; a caller naming a
+  # connection that is gone gets the same tagged shape as any other transport failure.
+  defp fetch_connection_client(connection) do
+    {:ok, Connection.client(connection)}
+  catch
+    :exit, _reason ->
+      {:error,
+       %Error{
+         kind: :transport,
+         message: "the websocket connection is not running",
+         reason: :disconnected
+       }}
+  end
+
+  defp same_client(%Client{} = client, %Client{} = conn_client) do
+    if client == conn_client do
+      :ok
+    else
+      {:error,
+       invalid(
+         "this connection was built from a different client; the connection supplies the " <>
+           "credential and the Responses codec, so pass the client it was started with",
+         :validation
+       )}
+    end
+  end
 
   defp sse_stream(%Client{} = client, %LlmCall.Request{} = request, opts) do
     request = %{request | stream: true}
@@ -560,13 +630,18 @@ defmodule LlmCall do
   end
 
   # The value is the transport, so an unknown one is a mistake to report before a socket
-  # exists — the same rule as a misspelled `codec:`. `{:websocket, connection}` arrives in
-  # a later task; until then it is not accepted.
+  # exists — the same rule as a misspelled `codec:`.
   defp validate_transport(nil), do: {:ok, :sse}
   defp validate_transport(:sse), do: {:ok, :sse}
+  defp validate_transport({:websocket, connection}), do: {:ok, {:websocket, connection}}
 
   defp validate_transport(other),
-    do: {:error, invalid("unknown transport #{inspect(other)}; accepted: :sse", :validation)}
+    do:
+      {:error,
+       invalid(
+         "unknown transport #{inspect(other)}; accepted: :sse or {:websocket, connection}",
+         :validation
+       )}
 
   defp fetch_codec(%Client{} = client, opts) do
     name = Keyword.get(opts, :codec, @default_codec)
