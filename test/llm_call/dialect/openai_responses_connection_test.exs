@@ -57,6 +57,37 @@ defmodule LlmCall.Dialect.OpenAIResponsesConnectionTest do
       codecs: [chat: LlmCall.Dialect.OpenAI.Responses]
   end
 
+  defmodule RecordingWS do
+    @moduledoc false
+    @behaviour LlmCall.WS
+
+    @impl true
+    def connect(url, _headers, opts) do
+      send(opts[:test_pid], {:connect, url})
+      {:ok, :conn}
+    end
+
+    @impl true
+    def send_frame(:conn, _frame), do: {:ok, :conn}
+
+    @impl true
+    def feed(:conn, _message), do: {:ok, [], :conn}
+
+    @impl true
+    def recv(:conn, _timeout), do: {:error, :timeout}
+
+    @impl true
+    def close(_conn, _code, _reason), do: :ok
+  end
+
+  defmodule ChatOnlyProvider do
+    @moduledoc false
+    use LlmCall.Provider,
+      base_url: "http://127.0.0.1",
+      auth: :bearer,
+      codecs: [chat: LlmCall.Dialect.OpenAI.Chat]
+  end
+
   defmodule SigV4WSProvider do
     @moduledoc false
 
@@ -619,5 +650,28 @@ defmodule LlmCall.Dialect.OpenAIResponsesConnectionTest do
       )
 
     assert {:error, :sigv4_websocket_unsupported} = Connection.start_link(client: client)
+  end
+
+  test "client/1 exposes the client the connection was built from" do
+    {:ok, connection} = start()
+
+    assert Connection.client(connection) == client()
+
+    Connection.close(connection)
+  end
+
+  test "start_link/1 refuses a client that declares no Responses codec, before connecting" do
+    Process.flag(:trap_exit, true)
+
+    chat_only = ChatOnlyProvider.client(api_key: "secret", base_url: "http://127.0.0.1")
+
+    assert {:error, :responses_codec_required} =
+             Connection.start_link(
+               client: chat_only,
+               ws: RecordingWS,
+               ws_opts: [test_pid: self()]
+             )
+
+    refute_received {:connect, _url}
   end
 end

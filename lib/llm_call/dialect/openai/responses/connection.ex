@@ -128,6 +128,16 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection do
     GenServer.call(connection, {:response_id, stream_id}, @default_timeout)
   end
 
+  @doc """
+  The client this connection was built from.
+
+  `LlmCall.stream/3` uses it to check that the client it was given is the one supplying
+  the credential and the codec, which would otherwise be a silent difference between two
+  arguments.
+  """
+  @spec client(t()) :: Client.t()
+  def client(connection), do: GenServer.call(connection, :client, @default_timeout)
+
   @doc "Closes the WebSocket and stops the process."
   @spec close(t()) :: :ok
   def close(connection), do: GenServer.stop(connection, :normal)
@@ -158,6 +168,7 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection do
     max_retry_delay = Keyword.get(opts, :max_retry_delay_ms, 60_000)
 
     with :ok <- validate_client(client),
+         :ok <- validate_responses_codec(client),
          :ok <- validate_headers(headers),
          :ok <- validate_max_age(max_age),
          :ok <- validate_attempts(max_attempts),
@@ -198,6 +209,14 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection do
   defp validate_client(%Client{}), do: :ok
   defp validate_client(_client), do: {:error, :client_required}
 
+  # `create_lane/4` encodes with this module whatever the declaration says, so a client
+  # that does not declare it would be sent as a wire its provider never offered. The check
+  # is here rather than in `create/3` because `init/1` connects eagerly: a refusal after
+  # the handshake has already paid for it.
+  defp validate_responses_codec(%Client{codecs: codecs}) do
+    if Responses in Map.values(codecs), do: :ok, else: {:error, :responses_codec_required}
+  end
+
   defp validate_max_age(max_age) when is_integer(max_age) and max_age > 0, do: :ok
   defp validate_max_age(_max_age), do: {:error, :invalid_max_age}
 
@@ -213,6 +232,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection do
   defp validate_delays(_retry_delay, _max_retry_delay), do: {:error, :invalid_retry_delay}
 
   @impl true
+  def handle_call(:client, _from, state), do: {:reply, state.client, state}
+
   def handle_call({:create, _request, _opts}, _from, %{status: :disconnected} = state) do
     {:reply, {:error, disconnected_error()}, state}
   end
