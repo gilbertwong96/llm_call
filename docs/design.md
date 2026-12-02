@@ -89,8 +89,10 @@ Providers do not agree on:
 Its HTTP execution is in the core on Finch; JSON encoding is behind
 `LlmCall.JSON` (Elixir `JSON` by default). SSE framing (`LlmCall.SSE`) is a core
 module, and WebSocket connections go through the `LlmCall.WS` behaviour with
-`LlmCall.WS.Mint` as the implementation. HTTP and SSE are not replaceable seams;
-WebSocket has a behaviour, but no config-level transport resolution.
+`LlmCall.WS.Mint` as the implementation. HTTP and SSE are not replaceable seams. The
+transport is named per call on `stream/3` — `transport: :sse` by default, or
+`{:websocket, connection}` — and the WebSocket implementation stays
+`LlmCall.Dialect.OpenAI.Responses.Connection`, whose process the caller supervises.
 
 ### 2.3 Relationship to `tool_call`
 
@@ -2020,6 +2022,11 @@ not supported by Mint.
 WebSocket connection and multiplexes `response.create` calls. It is a transport
 connection, not conversation state: `previous_response_id` and `store` stay with
 the caller.
+
+A lane obtained through `LlmCall.stream/3` with `transport: {:websocket, connection}`
+is the same `%Connection.Stream{}` `create/3` returns, reduced by the process that
+called `stream/3`. Naming the transport changes which call starts the lane, not the
+event contract or who owns the process.
 
 `Connection.start_link(client: client)` opens the socket, `create/3` starts a lane and
 returns the stream to reduce.

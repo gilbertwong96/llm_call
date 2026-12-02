@@ -31,5 +31,7 @@ erl_crash.dump
 # Scratch workspace for the executing-plans/subagent-driven-development skills.
 /.superpowers/
 
+.DS_Store
+
 # Process notes (specs and plans) stay local; they are not part of the library.
 /docs/superpowers/

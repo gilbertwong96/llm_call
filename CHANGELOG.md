@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `LlmCall.stream/3` takes `transport:`: `:sse` (the default, unchanged) or
+  `{:websocket, connection}`, which runs the call over a
+  `LlmCall.Dialect.OpenAI.Responses.Connection` and returns that lane's stream. The events
+  are the same `%StreamEvent{}` sequence and a failure carries the same `%LlmCall.Error{}`,
+  so a host that branches on a transport setting reduces one shape instead of two. `codec:`
+  and `on_event:` are `:validation` errors for the WebSocket transport, and the `client`
+  given to `stream/3` must be the connection's, because the connection supplies the
+  credential and the codec.
+
+### Fixed
+
+- `LlmCall.Dialect.OpenAI.Responses.Connection.start_link/1` refuses a client whose
+  declaration has no Responses codec, with `{:error, :responses_codec_required}` and before
+  the handshake. `create_lane/4` encodes with `Responses` regardless, so such a client used
+  to be sent as a wire its provider never offered.
+
 ## 0.5.0 - 2026-11-30
 
 ### Breaking changes

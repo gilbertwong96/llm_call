@@ -157,6 +157,16 @@ It runs before the reducer, including for `finish_stream/2` output; the return
 value is ignored, and it is not called after the reducer halts. `LlmCall.HTTP` is
 the only HTTP transport, so raw bytes are not exposed as a hook.
 
+A stream can also name its transport. `transport: {:websocket, connection}` runs the
+same call over a `LlmCall.Dialect.OpenAI.Responses.Connection`, which the host
+supervises — one per client, meaning base URL and credential — and gets back the same
+`%StreamEvent{}` sequence. The lane's events must be reduced by the process that called
+`stream/3`; `codec:` and `on_event:` do not apply to it, because the connection encodes
+with its own Responses codec and delivers events to that process. A failure raises
+`LlmCall.WS.Error` where the SSE path raises `LlmCall.HTTP.Error`; both answer
+`error/1` with a `%LlmCall.Error{}`. `transport: :sse` is the default and opens nothing
+until the stream is reduced.
+
 A reasoning block spans several events. The text arrives incrementally, and a
 provider that signs its thinking blocks sends the signature in its own event, with
 an empty `text` — Anthropic on every block, Gemini on the thought parts before a
