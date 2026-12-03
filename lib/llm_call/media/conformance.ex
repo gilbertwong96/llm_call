@@ -127,8 +127,7 @@ defmodule LlmCall.Media.Conformance do
   `Operation.raw`.
 
   The operation payload is the provider's job body, so `:none` must drop it and
-  `:response`/`:all` must keep it, matching `decode_submit/2`. `Error.raw` is
-  intentionally unconditional: an error keeps the payload it came from.
+  `:response`/`:all` must keep it, matching `decode_submit/2`.
   """
   @spec assert_operation_capture_raw(module(), LlmCall.wire_value(), Config.t()) :: :ok
   def assert_operation_capture_raw(codec, provider_payload, base_config \\ %Config{}) do
