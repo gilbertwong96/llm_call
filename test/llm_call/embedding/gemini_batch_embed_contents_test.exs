@@ -152,6 +152,20 @@ defmodule LlmCall.Embedding.Dialect.Gemini.BatchEmbedContentsTest do
            } = BatchEmbedContents.decode_error(error_payload(), %Config{})
   end
 
+  test "a :google default reaches the body through the alias" do
+    config = %Config{
+      default_provider_options: %{google: %{"labels" => %{"team" => "config"}}}
+    }
+
+    assert {:ok, %EncodedRequest{body: body}} =
+             BatchEmbedContents.encode_embedding(request(), config)
+
+    assert body == %{
+             "requests" => [entry("hello")],
+             "labels" => %{"team" => "config"}
+           }
+  end
+
   test "provider_options cannot replace requests" do
     request = request(provider_options: %{gemini: %{"requests" => []}})
 

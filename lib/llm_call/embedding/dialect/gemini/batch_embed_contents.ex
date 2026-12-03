@@ -17,17 +17,19 @@ defmodule LlmCall.Embedding.Dialect.Gemini.BatchEmbedContents do
   not state in the endpoint's description, so this codec refuses only an empty
   list.
 
-  `provider_options.gemini` merges into the top-level body, where `requests` is
-  reserved and the only field the endpoint reads, so a per-entry field such as
-  `title` cannot be expressed: sent at the top level it is a provider error, not a
-  validation error.
+  `provider_options.gemini` (or its `:google` alias) merges into the top-level
+  body, where `requests` is reserved and the only field the endpoint reads, so a
+  per-entry field such as `title` cannot be expressed: sent at the top level it is
+  a provider error, not a validation error.
 
   The documented `batchEmbedContents` response carries only `embeddings`; when a
   `usageMetadata` does appear, `input_tokens` comes from `promptTokenCount` and no
   total is read.
   """
 
-  use LlmCall.Embedding.Dialect.Adapter, codec: :gemini_embeddings, namespaces: [:gemini]
+  use LlmCall.Embedding.Dialect.Adapter,
+    codec: :gemini_embeddings,
+    namespaces: [:gemini, :google]
 
   alias LlmCall.Embedding.Dialect.Helpers, as: EmbeddingHelpers
 
@@ -137,8 +139,14 @@ defmodule LlmCall.Embedding.Dialect.Gemini.BatchEmbedContents do
     Helpers.validate_option_keys(provider_options(request, config), @reserved_keys, @codec)
   end
 
-  defp provider_options(request, config),
-    do: EmbeddingHelpers.provider_options(request, config, :gemini)
+  defp provider_options(request, config) do
+    Helpers.alias_options(
+      config.default_provider_options,
+      request.provider_options,
+      :gemini,
+      :google
+    )
+  end
 
   defp invalid_response(message), do: EmbeddingHelpers.invalid_response(@codec, message)
 end
