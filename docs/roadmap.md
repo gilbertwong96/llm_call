@@ -240,13 +240,15 @@ adapter macros, two conformance skeletons, two client surfaces. Writing a third 
 fourth family by hand multiplies that plumbing. Before family #3, one refactor turns
 "a family" into a parameterised mechanism — codec behaviour, adapter macro, conformance
 skeleton, client entry points — with media as its first instance. That is a
-reorganisation, not a feature, and it belongs in a 0.x minor.
+reorganisation, not a feature, and it belongs in a 0.x minor. That refactor has
+since landed, narrower than this paragraph describes; §7.3 records what actually
+shipped.
 
 ### 7.3 Order and verdict
 
 | Operation | Canonical shape | New family | Demand | Plan |
 | --- | --- | --- | --- | --- |
-| Embeddings | `{model, input, dimensions?}` → vectors + usage | yes, small | highest: a conversation library is almost always paired with a vector store | next minor, with rerank |
+| Embeddings | `{model, input, dimensions?}` → vectors + usage | yes, small | highest: a conversation library is almost always paired with a vector store | delivered, unreleased; rerank did not ship with it |
 | Rerank | `{model, query, documents, top_n?}` → ordered scores | shares the vector family | medium, narrow vendor set | next minor |
 | Speech | text in, media bytes out | media-shaped | medium-low | after the family refactor (7.2) |
 | Transcription | bytes in, text and segments out; needs the multipart boundary the transport deliberately does not own (design §23.7) | yes | medium | after the family refactor, once that boundary has a design |
@@ -264,6 +266,20 @@ validation (0.2), signing and a fifth adapter with its binary framing (0.3), the
 transport's two-pool shape and the error vocabulary that makes its failures legible
 (0.4), and a raw block in `system:`, which is how a cache breakpoint reaches the stable
 prefix (0.5). The table above is therefore an order, not a schedule.
+
+Embeddings, the first row, is the first family added since 0.1. It arrived in the
+unreleased release as the row describes — a small IR (`LlmCall.Embedding.Request`,
+`.Vector`, `.Response`, `.Capabilities`) with both client tiers and three adapters:
+OpenAI `POST /v1/embeddings`, Gemini `batchEmbedContents`, and Bedrock's
+`InvokeModel`, which reuses the signer the 0.3 auth family built. Rerank did not
+arrive with it and remains the next family; why its Bedrock cost is the codec alone
+is the paragraph above.
+
+The §7.2 refactor landed before it, narrower than the paragraph describes:
+`complete/3`, `generate/3` and `embed/3` share one dispatch in `LlmCall`, while the
+family's behaviour, adapter macro and conformance module stay separate, because they
+differ for a reason. Design §25.3.1 now carries the checklist that difference leaves
+for family #4.
 
 ### 7.4 Criteria for adding a family
 

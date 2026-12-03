@@ -6,6 +6,53 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- The embedding family — the third operation family, and the second written as a
+  separate IR rather than a field on `Request`: `LlmCall.Embedding.Request` (`model`,
+  `input`, `purpose`, `dimensions`, `provider_options`, `params`),
+  `LlmCall.Embedding.Vector` (`values`, `index`), `LlmCall.Embedding.Response`
+  (`embeddings`, `model`, `usage`, `raw`), `LlmCall.Embedding.Capabilities`
+  (`purpose`, `dimensions`, `batch`, `max_batch`) and the `LlmCall.Embedding.Codec`
+  behaviour, whose `encode_embedding/2` and `decode_embedding/2` are family-unique so
+  a chat codec cannot pass the embedding guard. `input` is one non-empty string or a
+  batch of them; the shared adapter pipeline refuses `input: []`, `input: ""`, a list
+  holding `""`, a batch the codec cannot carry (Bedrock's `InvokeModel` takes `["one"]`
+  and refuses two or more), a list over the codec's `max_batch`, a `purpose:` the wire
+  has no field for, and a `dimensions:` that is not a positive integer or that the
+  codec cannot express.
+- `LlmCall.embed/3`, which requires `codec:` the way `generate/3` does — an embedding
+  call with none reports `an embedding call requires codec: (for example codec:
+  :embeddings)` — and the transport-free tier alongside it: `encode_embedding/3`,
+  `decode_embedding/3`, `validate_embedding/3` and `embedding_capabilities/3`, each
+  gated on its own argument shape, so a value from another family is a `:validation`
+  error rather than a crash. `Response.embeddings` is ordered by `Vector.index`, so it
+  lines up with the request's `input`.
+- Three vendored embedding codecs, held to `LlmCall.Embedding.Conformance` in this
+  repository's suite: `LlmCall.Embedding.Dialect.OpenAI.Embeddings`
+  (`:openai_embeddings`, `POST /v1/embeddings`),
+  `LlmCall.Embedding.Dialect.Gemini.BatchEmbedContents` (`:gemini_embeddings`,
+  `POST /v1beta/models/{model}:batchEmbedContents`, the only one that maps `purpose:`
+  to a task type) and `LlmCall.Embedding.Dialect.Bedrock.InvokeModel`
+  (`:bedrock_embeddings`, Titan's `InvokeModel`, one input per call). They are
+  vendored like the media adapters: the IR is stable, the adapters track the provider.
+- `[:llm_call, :request, ...]` events report `operation: :embed`, with `input_tokens`
+  and `total_tokens` as measurements and `outcome` at `:stop`. A codec whose provider
+  reports no usage emits `:stop` with `:ok` and no token measurements, so a sum over
+  `input_tokens` counts only the calls that reported it.
+- `LlmCall.Dialect.Helpers.decode_bedrock_error/3` and
+  `LlmCall.Dialect.Helpers.encode_model/1` are public adapter-authoring surface.
+  Bedrock answers `{"message": …}` and names the error class in a response header a
+  codec never sees; a Bedrock model id is one percent-encoded path segment, because
+  IDs carry `:` and an inference-profile ARN carries `/` as well. Both facts were
+  private to the Bedrock codecs, and a second Bedrock codec needs them.
+
+### Changed
+
+- `complete/3`, `generate/3` and `embed/3` dispatch through one pipeline in
+  `LlmCall`; behaviour, adapter macro and conformance module stay per-family. No
+  public API change.
+
 ## 0.6.0 - 2026-12-03
 
 ### Added

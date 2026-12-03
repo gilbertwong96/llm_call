@@ -30,7 +30,8 @@ LlmCall.Response.text(response)
 
 `complete/3` validates, encodes, sends, and decodes. `stream/3` does the same and
 returns a lazy `Enumerable` of events. `generate/3` and `poll/3` cover dedicated
-image and video endpoints, including long-running jobs.
+image and video endpoints, including long-running jobs, and `embed/3` turns one text
+or a batch into vectors.
 
 ## Installation
 
@@ -295,6 +296,51 @@ waits, or downloads on its own.
 `LlmCall.media_capabilities/3` reports what a codec accepts: `max_n:
 :unsupported` means no `n`, `max_references` is the reference count. A knob the
 codec cannot express is a validation error, never a silent drop.
+
+## Embeddings
+
+An embedding call has its own request struct: one text or a batch, a model, and two
+optional knobs — `purpose:` (`:document` for what goes into the index, `:query` for
+what searches it) and `dimensions:` for a truncated vector.
+
+```elixir
+defmodule MyApp.Embeddings do
+  use LlmCall.Provider,
+    base_url: "https://api.openai.com",
+    auth: :bearer,
+    codecs: [embeddings: LlmCall.Embedding.Dialect.OpenAI.Embeddings]
+end
+```
+
+`codec:` is required, as it is for `generate/3`, and names a key in the provider's
+`codecs` map: `:embeddings` above is that declaration's choice, not a library
+constant.
+
+```elixir
+client = MyApp.Embeddings.client(api_key: System.fetch_env!("OPENAI_API_KEY"))
+
+request = %LlmCall.Embedding.Request{
+  model: "text-embedding-3-small",
+  input: ["the cat sat on the mat", "a cat, watercolor"],
+  dimensions: 256
+}
+
+{:ok, %LlmCall.Embedding.Response{embeddings: vectors}} =
+  LlmCall.embed(client, request, codec: :embeddings)
+
+Enum.map(vectors, & &1.values)
+```
+
+The response's `embeddings` are ordered by `LlmCall.Embedding.Vector.index`, so they
+line up with `input`.
+
+A knob the wire cannot carry is a validation error, never a silent drop: OpenAI and
+Bedrock have no task-type field, so `purpose:` there is refused, while Gemini maps it
+to `taskType`. All three codecs forward `dimensions:`, and a model that cannot
+truncate answers with a provider error. A codec that cannot batch refuses a list of
+two or more: Bedrock's `InvokeModel` embeds one text per call, so `["one"]` is
+accepted and `["one", "two"]` is not. `LlmCall.embedding_capabilities/3` answers
+`purpose`, `dimensions`, `batch` and `max_batch` before you spend a request.
 
 ## Replaceable JSON layer
 
@@ -580,9 +626,12 @@ you subscribe. `LlmCall.Telemetry` documents the full shape.
 | `[:llm_call, :stream, :exception]` | `duration` |
 
 Every event carries `operation`, `provider`, `codec` and `model`; `:stop` adds the
-outcome (`:ok` / `:error`, or `:done` / `:halted` for a stream). The token counts
-are measurements, so they can be summed; a count the provider did not report is
-omitted rather than zeroed. Metadata never carries a header, a body or a message.
+outcome (`:ok` / `:error`, or `:done` / `:halted` for a stream). `operation` is
+`:complete`, `:stream`, `:generate`, `:poll` or `:embed`. The token counts are
+measurements, so they can be summed; a count the provider did not report is omitted
+rather than zeroed. `embed/3` reports `input_tokens` and `total_tokens` only — what
+an embedding endpoint counts — and a codec that reports no usage emits `:stop`
+with `:ok` and no counts. Metadata never carries a header, a body or a message.
 
 `:first_event` is time to the first event, `:first_text` time to the first visible
 token, so their difference is the provider's skeleton-frame overhead.
@@ -702,13 +751,27 @@ of the stable API surface (see `LlmCall.Media`):
 | Seedance (BytePlus ModelArk) | `LlmCall.Media.Dialect.Seedance.Video` |
 | MiniMax Hailuo | `LlmCall.Media.Dialect.MiniMax.Video` |
 
+And three **vendored embedding adapters**, on the same terms (see
+`LlmCall.Embedding`):
+
+| Dialect | Module |
+| --- | --- |
+| OpenAI Embeddings | `LlmCall.Embedding.Dialect.OpenAI.Embeddings` |
+| Gemini `batchEmbedContents` | `LlmCall.Embedding.Dialect.Gemini.BatchEmbedContents` |
+| Bedrock `InvokeModel` (Titan) | `LlmCall.Embedding.Dialect.Bedrock.InvokeModel` |
+
 The library does not promise provider coverage. An adapter outside this repository
 is a module that `use`s `LlmCall.Dialect.Adapter` and supplies `@path`, `@headers`,
 a private `body/2`, and the protocol's own `validate_request/2`. A media adapter
 `use`s `LlmCall.Media.Dialect.Adapter` instead and implements `encode_submit/2`,
 `decode_submit/2` and `decode_error/2`, plus `decode_operation/2` when the codec is
-asynchronous — the macro injects `validate_request/2` and there is no `body/2`. Share validation through
-`LlmCall.Dialect.Helpers` instead of reimplementing it. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+asynchronous — the macro injects `validate_request/2` and there is no `body/2`. An
+embedding adapter `use`s `LlmCall.Embedding.Dialect.Adapter` (with `codec:` and
+`namespaces:`) and supplies `info/0`, `capabilities/2`, `encode_embedding/2`,
+`decode_embedding/2`, `decode_error/2`, `validate_params/1` and
+`validate_provider_options/2`; there too the macro injects `validate_request/2`.
+Share validation through `LlmCall.Dialect.Helpers` instead of reimplementing it.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 OpenAI-compatible endpoints (Groq, DeepSeek, Together, vLLM, Ollama's OpenAI
 surface, ...) use the OpenAI Chat codec with their own base URL and
@@ -727,15 +790,20 @@ body = %{"id" => "msg_1", "type" => "message", "content" => []}
 {:ok, _response} = LlmCall.decode_response(LlmCall.Dialect.Anthropic.Messages, body)
 ```
 
+The embedding family keeps its own second tier on the same terms:
+`encode_embedding/3`, `decode_embedding/3`, `validate_embedding/3` and
+`embedding_capabilities/3` each take the codec, then the family's
+`%LlmCall.Embedding.Request{}` — a wire term, for `decode_embedding/3` — and then an
+optional `%LlmCall.Config{}`.
+
 ## Design
 
 See [`docs/design.md`](docs/design.md) for the canonical IR, the codec contract,
 the streaming model, the client, and the failure and compatibility policy.
 [`docs/roadmap.md`](docs/roadmap.md) records what each release shipped and the order in
-which further operation families (embeddings, rerank, speech, transcription) would
-arrive.
+which further operation families (rerank, speech, transcription) would arrive.
 
-Adapters check themselves with `LlmCall.Codec.Conformance` or
-`LlmCall.Media.Conformance` (test support published from `lib/`, not a runtime
-dependency). The vendored media adapters run the media suite in this repository's
-own `mix test`.
+Adapters check themselves with `LlmCall.Codec.Conformance`, `LlmCall.Media.Conformance`
+or `LlmCall.Embedding.Conformance` (test support published from `lib/`, not a
+runtime dependency). The vendored media and embedding adapters run their suites in
+this repository's own `mix test`.

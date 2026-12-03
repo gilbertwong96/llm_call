@@ -1565,17 +1565,25 @@ cannot rot.
 
 Two tiers. The one-call client is the default:
 
-`complete/3`, `stream/3` and `generate/3` take a client, the request and the call
-options (`codec:`, `headers:`); `stream/3` adds `on_event:` and `transport:`,
-the latter being `:sse` by default or `{:websocket, connection}` to run the call over a
-WebSocket lane. `poll/3` advances a media operation; `execute/2` and `fetch/2` run a
-request the caller already encoded.
+`complete/3`, `stream/3`, `generate/3` and `embed/3` take a client, the request and
+the call options (`codec:`, `headers:`); `stream/3` adds `on_event:` and
+`transport:`, the latter being `:sse` by default or `{:websocket, connection}` to run
+the call over a WebSocket lane. `generate/3`, `poll/3` and `embed/3` require `codec:`;
+`complete/3` and `stream/3` default it to `:chat`. `poll/3` advances a media
+operation; `execute/2` and `fetch/2` run a request the caller already encoded.
 
 A caller that owns a transport keeps the encode/decode boundary:
 
 `encode/3`, `decode_response/3`, `init_stream/3`, `decode_stream_event/4`,
 `finish_stream/3`, `validate_request/3`, `capabilities/3`, and
 `StreamAssembler.new/1`, `feed/2`, `finish/1`.
+
+The embedding family has the same second tier: `encode_embedding/3`,
+`decode_embedding/3`, `validate_embedding/3` and `embedding_capabilities/3`.
+`encode_embedding/3`, `validate_embedding/3` and `embedding_capabilities/3` are
+gated on `%LlmCall.Embedding.Request{}`; `decode_embedding/3` takes a wire term,
+like `decode_response/3`. Media's tier-2 set (`encode_media/3`, `decode_media/3`,
+`decode_operation/3`, `validate_media/3`, `media_capabilities/3`) is in §23.5.
 
 `LlmCall.Tools.expand/2` and `LlmCall.Tools.normalize_request/2` are utility entry
 points rather than a third tier: `complete/3`, `stream/3`, `encode/3`,
@@ -1595,9 +1603,10 @@ the default. WebSocket handshake headers are connection-level:
 pass `headers:` to `Connection.start_link/1`; they are merged with the client
 headers and reused on reconnect.
 
-`encode` returns `{:ok, %LlmCall.EncodedRequest{}}`; the media operations return
-their documented success/error tuples, and `capabilities` and `media_capabilities`
-return `{:ok, struct} | {:error, %LlmCall.Error{}}`.
+`encode` and `encode_embedding` return `{:ok, %LlmCall.EncodedRequest{}}`; the media
+and embedding operations return their documented success/error tuples, and
+`capabilities`, `media_capabilities` and `embedding_capabilities` return
+`{:ok, struct} | {:error, %LlmCall.Error{}}`.
 
 A request of the wrong shape is part of that contract, not a reason to raise: a
 caller that assembles a `%LlmCall.Request{}` from data gets a `:validation` error
@@ -1625,8 +1634,9 @@ or call-level capture option.
 
 Dispatch never raises for a module that implements the other behaviour: each
 entry checks a behaviour-unique callback (`encode_request/2` for completion,
-`encode_submit/2` for media) and returns a `:validation` error. The exception is
-`decode_error/3`, whose callback exists in both behaviours.
+`encode_submit/2` for media, `encode_embedding/2` for embeddings) and returns a
+`:validation` error. The exception is `decode_error/3`, whose callback exists in
+all three behaviours.
 
 ## 17. Testing
 
@@ -2076,7 +2086,7 @@ format handling, VAD, or WebRTC in 0.1.
 ## 25. Boundary with catalog, routing and evaluation layers
 
 A full LLM client such as ReqLLM grows a catalog, provider registry, execution
-metadata, evaluation, rerank, embeddings, pricing and gateway contracts. Those
+metadata, evaluation, rerank, pricing and gateway contracts. Those
 are real needs, but they are a different layer. `LlmCall` deliberately stops at
 the wire boundary; this section records the split so the core does not drift.
 
@@ -2098,8 +2108,10 @@ the wire boundary; this section records the split so the core does not drift.
   estimates.
 - Routing by execution metadata, gateway contracts, fallback between providers,
   retries/backoff policy and rate limiting.
-- Evaluation, rerank and embedding orchestration: each is a separate protocol
-  family with its own endpoint and response shape, not a field on `Request`.
+- Evaluation and rerank orchestration: each is a separate protocol family with its
+  own endpoint and response shape, not a field on `Request`. Embeddings now have
+  such a family in the core (§25.3.1); what stays above is the chunking, the vector
+  store, and the decision to embed a given text at all.
 - Subscription OAuth, Claude Code version management and other product-specific
   auth flows; the key/header is supplied by the caller.
 - Consuming telemetry: metric backends, dashboards, span processors, OTel wiring.
@@ -2108,9 +2120,36 @@ the wire boundary; this section records the split so the core does not drift.
 
 ### 25.3 Rules that follow
 
-1. **A new operation is a new IR + codec.** `Media` is the precedent: separate
-   request, response, capabilities and codec behaviour. Evaluation, rerank and
-   embeddings would follow the same shape instead of growing `Request`.
+1. **A new operation is a new IR + codec.** `Media` is the first precedent and
+   embeddings the second: each is a separate request, response, capabilities
+   struct and codec behaviour, reached through its own entry point (`generate/3`,
+   `embed/3`) instead of growing `Request`. Rerank would follow the same shape. A
+   family supplies:
+
+   - **IR** — the request, response (including `raw`), capabilities structs, and
+     the unit type of its result: `Media.Response` holds assets,
+     `Embedding.Response` holds `Embedding.Vector`s.
+   - **Behaviour** — whose callbacks are family-unique, so dispatch can tell one
+     family's codec from another's (§16): `encode_embedding/2` and
+     `decode_embedding/2`, never `encode_request/2` or `decode_response/2`.
+     `validate_request/2` and `decode_error/2` keep their shared names.
+   - **Adapter macro** — `use LlmCall.Embedding.Dialect.Adapter, codec: ...,
+     namespaces: ...` injects the behaviour, the aliases, `@codec`, the option
+     namespaces and the family's shared validation pipeline, so a codec cannot
+     forget to refuse a batch or a `purpose:` its wire cannot carry.
+   - **Conformance module** — `LlmCall.Embedding.Conformance` for the family's own
+     assertions, calling `LlmCall.Conformance` for the shared ones.
+   - **Two client tiers** — one entry point (`embed/3`) and the transport-free
+     functions (`encode_embedding/3`, `decode_embedding/3`,
+     `validate_embedding/3`, `embedding_capabilities/3`), each gated on the
+     family's own struct — a request struct for all but the decode, which takes a
+     wire term.
+   - **Telemetry** — the operation atom in `LlmCall.Telemetry`'s `operation` type,
+     and usage extraction at `:stop` when the family reports tokens (`:embed`
+     reports `input_tokens` and `total_tokens`).
+   - **Docs** — §16's option and tier lists, `README.md`, `CHANGELOG.md` and
+     `roadmap.md`.
+
 2. **Provider-specific does not mean catalog.** A native field such as an access
    program or a thought-summary toggle stays in `provider_options`; it does not
    become a model registry.
