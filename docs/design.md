@@ -1363,7 +1363,8 @@ Provider timing differs:
 Early execution is an application decision. `LlmCall` only exposes complete
 calls; it does not run them or insert results into an active response.
 
-`LlmCall.stream/3` owns the transport side.
+`LlmCall.stream/3` owns the transport side, and may hand it to a
+`LlmCall.Dialect.OpenAI.Responses.Connection` when the call names one.
 
 `on_event:` is an observer, not a middleware: a 1-arity function called for every
 event before the reducer, including `finish_stream/2` output. Its return value is
@@ -1565,8 +1566,10 @@ cannot rot.
 Two tiers. The one-call client is the default:
 
 `complete/3`, `stream/3` and `generate/3` take a client, the request and the call
-options (`codec:`, `headers:`, plus `on_event:` on `stream/3`); `poll/3` advances a
-media operation; `execute/2` and `fetch/2` run a request the caller already encoded.
+options (`codec:`, `headers:`); `stream/3` adds `on_event:` and `transport:`,
+the latter being `:sse` by default or `{:websocket, connection}` to run the call over a
+WebSocket lane. `poll/3` advances a media operation; `execute/2` and `fetch/2` run a
+request the caller already encoded.
 
 A caller that owns a transport keeps the encode/decode boundary:
 
@@ -2147,7 +2150,13 @@ cannot recover them without decoding the response a second time.
 The transport layer is already instrumented: Finch emits `[:finch, :request, :*]`
 with its own timing. `execute/2` and `fetch/2` therefore emit nothing here — they
 are Finch requests with a JSON body, not provider decodes. The events below cover
-the calls that decode a provider response.
+the calls that decode a provider response, with one exception: a WebSocket lane
+obtained from `stream/3` with `transport: {:websocket, connection}`. It decodes
+provider events, but the reducer that times `:first_event` and `:first_text` lives
+in `%LlmCall.Stream{}`, which that transport does not build, so the lane emits none
+of them. A host that switches transport loses those series rather than seeing
+zeros; the gap is recorded in `roadmap.md` under *Delivered in 0.6* rather than
+silently closed.
 
 ### 26.1 Events
 
