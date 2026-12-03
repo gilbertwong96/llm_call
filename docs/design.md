@@ -1133,9 +1133,10 @@ The conformance suites are published from `lib/` so adapter packages can call
 them:
 
 ```text
-lib/llm_call/conformance.ex          # shared assertions
-lib/llm_call/codec_conformance.ex    # LlmCall.Codec.Conformance
-lib/llm_call/media/conformance.ex    # LlmCall.Media.Conformance
+lib/llm_call/conformance.ex           # shared assertions
+lib/llm_call/codec_conformance.ex     # LlmCall.Codec.Conformance
+lib/llm_call/media/conformance.ex     # LlmCall.Media.Conformance
+lib/llm_call/embedding/conformance.ex # LlmCall.Embedding.Conformance
 ```
 
 They are test support, not runtime dependencies: they `import
@@ -1611,9 +1612,9 @@ and embedding operations return their documented success/error tuples, and
 A request of the wrong shape is part of that contract, not a reason to raise: a
 caller that assembles a `%LlmCall.Request{}` from data gets a `:validation` error
 naming the expected struct, on every dispatch function **and** on every top-level
-call. `decode_response/3`, `decode_error/3` and `decode_operation/3` take a wire
-term by design, so any term reaches the codec and comes back as a typed error
-there.
+call. `decode_response/3`, `decode_error/3`, `decode_operation/3`, `decode_media/3`
+and `decode_embedding/3` take a wire term by design, so any term reaches the codec
+and comes back as a typed error there.
 
 A top-level call takes two structs, so the error names the one that did not
 match: a bad client reports `%LlmCall.Client{}`, a bad request reports
@@ -2161,10 +2162,10 @@ the wire boundary; this section records the split so the core does not drift.
    retry hint; the core never computes a catalog estimate or applies a retry
    policy. Provider-reported cost stays in `raw` (use `capture_raw: :response`)
    or in the upper layer; the canonical `Usage` remains token-only.
-5. **Dynamic headers are call options.** `complete/3`, `stream/3`, `generate/3`
-   and `poll/3` accept `headers:`; the precedence is client headers, then call
-   headers, then codec headers. A call header can override a provider default
-   (gateway routing, a Claude Code version, a beta flag); a protocol header
+5. **Dynamic headers are call options.** `complete/3`, `stream/3`, `generate/3`,
+   `poll/3` and `embed/3` accept `headers:`; the precedence is client headers,
+   then call headers, then codec headers. A call header can override a provider
+   default (gateway routing, a Claude Code version, a beta flag); a protocol header
    emitted by the codec still wins. Authentication remains caller-supplied; a
    call header is an explicit override, not a policy.
 6. **Routing uses public metadata.** An external router can read
