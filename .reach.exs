@@ -8,12 +8,17 @@
       "LlmCall.Dialect.Gemini.*",
       "LlmCall.Dialect.Bedrock.*"
     ],
-    media: "LlmCall.Media.*"
+    media: "LlmCall.Media.*",
+    embedding: "LlmCall.Embedding.*"
   ],
   deps: [
     forbidden: [
       {:chat, :media},
-      {:media, :chat}
+      {:media, :chat},
+      {:embedding, :chat},
+      {:chat, :embedding},
+      {:embedding, :media},
+      {:media, :embedding}
     ]
   ]
 ]
