@@ -174,7 +174,37 @@ mapping it would mean starting to emit `:message_start` on two protocols that ne
 which is a new event rather than a new field on an existing one. Reading `Response.id`
 from a buffered call is how to get it there today.
 
-## 6. Further operation families
+## 6. Delivered in 0.6
+
+The transport became a choice a call can name, without the library taking the socket.
+
+- `LlmCall.stream/3` takes `transport:`: `:sse`, the default, which opens nothing until the
+  stream is reduced, or `{:websocket, connection}`, which delegates to
+  `LlmCall.Dialect.OpenAI.Responses.Connection.create/3` and returns that lane's
+  `%Connection.Stream{}`. A host with a per-run transport setting reduces one event shape
+  instead of holding two APIs, which is the migration the seam was missing for.
+- What the WebSocket transport cannot honour is refused rather than dropped: `codec:`,
+  `on_event:` and `headers:` are `:validation` errors, and `nil` or `[]` — how a caller
+  spells "none", and what the SSE path accepts — do not trip them. The `client` passed to
+  `stream/3` must be the connection's, since the connection supplies the credential and the
+  codec; `Connection.client/1` answers it.
+- `Connection.start_link/1` refuses a client whose declaration has no Responses codec before
+  the handshake. `create_lane/4` encodes with `Responses` whatever the declaration says, so
+  such a client used to be sent as a wire its provider never offered.
+- Every reference to a connection resolves to a tagged error: an invalid shape is
+  `:validation`, and a reference the runtime cannot reach — dead process, unregistered name,
+  a `:via` module that is not loaded — is `:transport`. Previously the first raised
+  `FunctionClauseError` and the last raised `UndefinedFunctionError` out of `stream/3`.
+
+Not in it, and deliberately: process ownership. The host supervises one connection per
+client, keys its own reuse, and owns `:websocket_cached`. A facade that owns the lifetime
+was weighed and deferred: it moves process ownership into the library, which design §25.2
+assigns to the caller, and it would have to answer the keying question this option leaves
+open. The other asymmetry left standing is observability: a lane emits no
+`[:llm_call, :stream, ...]` while `%LlmCall.Stream{}` emits five, which is documented but
+not yet closed.
+
+## 7. Further operation families
 
 0.1 ships two operation families — completion (`LlmCall.Codec`) and media generation
 with its long-running operations (`LlmCall.Media.Codec`) — plus the Responses
@@ -182,7 +212,7 @@ WebSocket transport. Further families follow the same rule as design §25.3.1: *
 operation is a new IR plus a codec behaviour**, and never a new field on `Request`.
 Adding one is therefore additive and does not disturb the IR contract.
 
-### 6.1 What a family costs
+### 7.1 What a family costs
 
 A codec is small; the fixed cost per family is what surrounds it, and it multiplies per
 provider:
@@ -203,7 +233,7 @@ That cost model is the reason the order below exists: breadth is the wrong thing
 first. The library's claim is a verifiable wire contract, not "every model in every
 modality"; a full-client library already occupies that ground.
 
-### 6.2 Prerequisite: parameterise the family
+### 7.2 Prerequisite: parameterise the family
 
 Completion and media are currently two hand-written pipelines: two behaviours, two
 adapter macros, two conformance skeletons, two client surfaces. Writing a third and
@@ -212,13 +242,13 @@ fourth family by hand multiplies that plumbing. Before family #3, one refactor t
 skeleton, client entry points — with media as its first instance. That is a
 reorganisation, not a feature, and it belongs in a 0.x minor.
 
-### 6.3 Order and verdict
+### 7.3 Order and verdict
 
 | Operation | Canonical shape | New family | Demand | Plan |
 | --- | --- | --- | --- | --- |
 | Embeddings | `{model, input, dimensions?}` → vectors + usage | yes, small | highest: a conversation library is almost always paired with a vector store | next minor, with rerank |
 | Rerank | `{model, query, documents, top_n?}` → ordered scores | shares the vector family | medium, narrow vendor set | next minor |
-| Speech | text in, media bytes out | media-shaped | medium-low | after the family refactor (6.2) |
+| Speech | text in, media bytes out | media-shaped | medium-low | after the family refactor (7.2) |
 | Transcription | bytes in, text and segments out; needs the multipart boundary the transport deliberately does not own (design §23.7) | yes | medium | after the family refactor, once that boundary has a design |
 | OCR | image or file in, text out | **no**: `Content.Image` and `Content.File` in a chat request already express it for every multimodal codec | low | documentation; a dedicated endpoint only on demand |
 | Evaluation | "answer named questions about this text/JSON" | **no**: it is an upper-layer abstraction built on chat or structured output, not a provider endpoint | low | never in core |
@@ -235,7 +265,7 @@ transport's two-pool shape and the error vocabulary that makes its failures legi
 (0.4), and a raw block in `system:`, which is how a cache breakpoint reaches the stable
 prefix (0.5). The table above is therefore an order, not a schedule.
 
-### 6.4 Criteria for adding a family
+### 7.4 Criteria for adding a family
 
 A family enters the core only when all three hold:
 

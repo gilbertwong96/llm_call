@@ -37,7 +37,7 @@ image and video endpoints, including long-running jobs.
 ```elixir
 def deps do
   [
-    {:llm_call, "~> 0.5.0"}
+    {:llm_call, "~> 0.6.0"}
   ]
 end
 ```
