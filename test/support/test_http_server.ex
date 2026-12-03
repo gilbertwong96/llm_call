@@ -17,6 +17,7 @@ defmodule LlmCall.TestHTTPServer do
   def start do
     {:ok, pid} = GenServer.start(__MODULE__, self())
     Process.put(@key, pid)
+    ExUnit.Callbacks.on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
     pid
   end
 
