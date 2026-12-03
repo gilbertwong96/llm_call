@@ -27,7 +27,9 @@ defmodule LlmCall.Embedding.Conformance do
   def assert_info(codec), do: LlmCall.Conformance.assert_info(codec)
 
   @doc """
-  Asserts that `encode_embedding/2` builds a POST with a map body.
+  Asserts that `encode_embedding/2` builds a POST with a non-empty path, a map
+  query, `{name, value}` string header pairs, no credential header, and a map
+  body.
 
   `request` is one the codec accepts: a single input, which every embedding
   endpoint takes.
@@ -43,6 +45,9 @@ defmodule LlmCall.Embedding.Conformance do
 
         assert is_binary(encoded.path) and encoded.path != "",
                "#{label} encoded path must be a non-empty string, got: #{inspect(encoded.path)}"
+
+        assert is_map(encoded.query),
+               "#{label} encoded query must be a map, got: #{inspect(encoded.query)}"
 
         assert is_list(encoded.headers),
                "#{label} encoded headers must be a list, got: #{inspect(encoded.headers)}"

@@ -103,13 +103,58 @@ defmodule LlmCall.TestCodec.CredentialEmbedding do
     do: %Error{kind: :provider, message: "credential_embedding"}
 end
 
+defmodule LlmCall.TestCodec.QuerylessEmbedding do
+  @moduledoc """
+  Encodes a valid POST whose query is `nil`, which `LlmCall` would later merge
+  with `Map.merge/2` and crash on, so conformance must reject it.
+  """
+
+  @behaviour LlmCall.Embedding.Codec
+
+  alias LlmCall.{Codec, Config, EncodedRequest, Error}
+  alias LlmCall.Embedding.{Capabilities, Request}
+
+  @impl true
+  def info do
+    %Codec.Info{name: :queryless_embedding, protocol: :queryless_embedding, ir_version: 1}
+  end
+
+  @impl true
+  def capabilities(%Request{}, %Config{}) do
+    %Capabilities{purpose: [], dimensions: false, batch: false}
+  end
+
+  @impl true
+  def validate_request(%Request{}, %Config{}), do: :ok
+
+  @impl true
+  def encode_embedding(%Request{}, %Config{}) do
+    {:ok,
+     %EncodedRequest{
+       method: :post,
+       path: "/v1/embeddings",
+       query: nil,
+       body: %{"input" => "hello"}
+     }}
+  end
+
+  @impl true
+  def decode_embedding(_term, %Config{}) do
+    {:error, %Error{kind: :invalid_response, message: "queryless_embedding: no embeddings"}}
+  end
+
+  @impl true
+  def decode_error(_term, %Config{}),
+    do: %Error{kind: :provider, message: "queryless_embedding"}
+end
+
 defmodule LlmCall.Embedding.ConformanceTest do
   use ExUnit.Case, async: true
 
   alias LlmCall.Config
   alias LlmCall.Embedding.Conformance
   alias LlmCall.Embedding.Request
-  alias LlmCall.TestCodec.{CredentialEmbedding, SloppyEmbedding}
+  alias LlmCall.TestCodec.{CredentialEmbedding, QuerylessEmbedding, SloppyEmbedding}
 
   defp request(model) do
     %Request{model: model, input: "hello"}
@@ -118,6 +163,12 @@ defmodule LlmCall.Embedding.ConformanceTest do
   test "assert_encoded_request/2 requires a POST with a non-empty path" do
     assert_raise ExUnit.AssertionError, ~r/POST/, fn ->
       Conformance.assert_encoded_request(SloppyEmbedding, request("sloppy"))
+    end
+  end
+
+  test "assert_encoded_request/2 requires a map query" do
+    assert_raise ExUnit.AssertionError, ~r/query/, fn ->
+      Conformance.assert_encoded_request(QuerylessEmbedding, request("queryless"))
     end
   end
 
