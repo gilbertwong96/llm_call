@@ -177,6 +177,24 @@ defmodule LlmCall.Dialect.Helpers do
 
   defp payload_excerpt(term), do: LlmCall.Excerpt.of(term)
 
+  @doc """
+  Normalizes a Bedrock error body.
+
+  Bedrock answers `{"message": "…"}` and names the error class in the
+  `x-amzn-ErrorType` response header, which a codec never sees, so the error carries
+  no code: claiming one would report a field the payload does not hold. A body that
+  is not Bedrock's message shape falls back to `decode_provider_error/5`, which
+  reports an unrecognized payload.
+  """
+  @spec decode_bedrock_error(term(), Config.t(), codec()) :: Error.t()
+  def decode_bedrock_error(%{"message" => message} = payload, %Config{} = config, _codec)
+      when is_binary(message) do
+    %Error{kind: :provider, message: message, raw: capture_response(config, payload)}
+  end
+
+  def decode_bedrock_error(payload, %Config{} = config, codec),
+    do: decode_provider_error(payload, config, codec, [], [])
+
   @model_id_pattern ~r/\A[A-Za-z0-9._-]+\z/
 
   @doc """

@@ -194,14 +194,8 @@ defmodule LlmCall.Dialect.Bedrock.Converse do
   end
 
   @impl true
-  def decode_error(%{"message" => message} = payload, %Config{} = config)
-      when is_binary(message) do
-    %Error{kind: :provider, message: message, raw: Helpers.capture_response(config, payload)}
-  end
-
-  def decode_error(payload, %Config{} = config) do
-    Helpers.decode_provider_error(payload, config, @codec, [], [])
-  end
+  def decode_error(payload, %Config{} = config),
+    do: Helpers.decode_bedrock_error(payload, config, @codec)
 
   @impl true
   def init_stream(%Request{} = request, %Config{} = config) do
