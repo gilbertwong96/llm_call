@@ -148,10 +148,10 @@ defmodule LlmCall.Dialect.Bedrock.Converse do
   # `ConverseStream` is its own endpoint, so the flag is in the path and never in the
   # body: a body `stream: true` would be rejected by the sync endpoint.
   defp converse_path(%Request{model: model, stream: true}),
-    do: "/model/" <> encode_model(model) <> "/converse-stream"
+    do: "/model/" <> Helpers.encode_model(model) <> "/converse-stream"
 
   defp converse_path(%Request{model: model}),
-    do: "/model/" <> encode_model(model) <> "/converse"
+    do: "/model/" <> Helpers.encode_model(model) <> "/converse"
 
   @impl true
   def stream_framing, do: LlmCall.EventStream
@@ -616,8 +616,6 @@ defmodule LlmCall.Dialect.Bedrock.Converse do
       end
     end
   end
-
-  defp encode_model(model), do: URI.encode(model, &URI.char_unreserved?/1)
 
   defp body(%Request{} = request, %Config{} = config) do
     %{"messages" => messages(request.messages, config)}

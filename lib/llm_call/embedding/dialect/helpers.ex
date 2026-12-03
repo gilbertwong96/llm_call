@@ -43,17 +43,6 @@ defmodule LlmCall.Embedding.Dialect.Helpers do
   end
 
   @doc """
-  Encodes a model id as one URL path segment.
-
-  Bedrock model ids carry `:`, and an inference-profile ARN carries `/` and `:`
-  as well; the endpoint path names the id as a single segment, so every byte
-  outside the unreserved set is percent-encoded and the transport signs the
-  encoded form verbatim.
-  """
-  @spec encode_model(String.t()) :: String.t()
-  def encode_model(model), do: URI.encode(model, &URI.char_unreserved?/1)
-
-  @doc """
   Builds an invalid-response error prefixed with the codec name.
 
   A `2xx` body the codec cannot read is the codec's own failure, not the

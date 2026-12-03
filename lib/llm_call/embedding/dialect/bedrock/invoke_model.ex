@@ -97,7 +97,7 @@ defmodule LlmCall.Embedding.Dialect.Bedrock.InvokeModel do
   def decode_error(payload, %Config{} = config),
     do: Helpers.decode_bedrock_error(payload, config, @codec)
 
-  defp path(model), do: "/model/" <> EmbeddingHelpers.encode_model(model) <> "/invoke"
+  defp path(model), do: "/model/" <> Helpers.encode_model(model) <> "/invoke"
 
   defp single_input([text]), do: text
   defp single_input(text) when is_binary(text), do: text

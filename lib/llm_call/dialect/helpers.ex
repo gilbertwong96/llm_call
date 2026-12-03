@@ -195,6 +195,17 @@ defmodule LlmCall.Dialect.Helpers do
   def decode_bedrock_error(payload, %Config{} = config, codec),
     do: decode_provider_error(payload, config, codec, [], [])
 
+  @doc """
+  Encodes a Bedrock model id as one URL path segment.
+
+  Bedrock model ids carry `:`, and an inference-profile ARN carries `/` and `:`
+  as well; the endpoint path names the id as a single segment, so every byte
+  outside the unreserved set is percent-encoded and the transport signs the
+  encoded form verbatim.
+  """
+  @spec encode_model(LlmCall.model()) :: String.t()
+  def encode_model(model), do: URI.encode(model, &URI.char_unreserved?/1)
+
   @model_id_pattern ~r/\A[A-Za-z0-9._-]+\z/
 
   @doc """

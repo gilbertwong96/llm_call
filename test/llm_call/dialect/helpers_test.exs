@@ -107,6 +107,18 @@ defmodule LlmCall.Dialect.HelpersTest do
     assert String.length(error.message) < 300
   end
 
+  test "encode_model/1 encodes a Bedrock model id as one path segment" do
+    # Bedrock ids carry `:`, and an inference-profile ARN carries `/` as well, while
+    # the endpoint path holds the id as a single segment.
+    assert Helpers.encode_model("amazon.titan-embed-text-v2:0") ==
+             "amazon.titan-embed-text-v2%3A0"
+
+    arn = "arn:aws:bedrock:us-east-1:1:inference-profile/abc"
+
+    assert Helpers.encode_model(arn) ==
+             "arn%3Aaws%3Abedrock%3Aus-east-1%3A1%3Ainference-profile%2Fabc"
+  end
+
   test "param validation has one entry point that checks values" do
     # A key-only validator used to exist next to the spec-driven one, under a
     # shorter name that made it the obvious choice for an out-of-tree adapter —
