@@ -12,10 +12,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `{:websocket, connection}`, which runs the call over a
   `LlmCall.Dialect.OpenAI.Responses.Connection` and returns that lane's stream. The events
   are the same `%StreamEvent{}` sequence and a failure carries the same `%LlmCall.Error{}`,
-  so a host that branches on a transport setting reduces one shape instead of two. `codec:`
-  and `on_event:` are `:validation` errors for the WebSocket transport, and the `client`
-  given to `stream/3` must be the connection's, because the connection supplies the
-  credential and the codec.
+  so a host that branches on a transport setting reduces one shape instead of two. `codec:`,
+  `on_event:` and `headers:` are `:validation` errors for the WebSocket transport — the
+  connection names its codec, delivers events itself and owns the handshake — and the
+  `client` given to `stream/3` must be the connection's, because the connection supplies
+  the credential and the codec.
 
 ### Fixed
 

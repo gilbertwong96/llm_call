@@ -161,8 +161,9 @@ A stream can also name its transport. `transport: {:websocket, connection}` runs
 same call over a `LlmCall.Dialect.OpenAI.Responses.Connection`, which the host
 supervises — one per client, meaning base URL and credential — and gets back the same
 `%StreamEvent{}` sequence. The lane's events must be reduced by the process that called
-`stream/3`; `codec:` and `on_event:` do not apply to it, because the connection encodes
-with its own Responses codec and delivers events to that process. A failure raises
+`stream/3`; `codec:`, `on_event:` and `headers:` do not apply to it, because the connection
+encodes with its own Responses codec, delivers events to that process, and owns the
+handshake — pass `headers:` to `Connection.start_link/1` instead. A failure raises
 `LlmCall.WS.Error` where the SSE path raises `LlmCall.HTTP.Error`; both answer
 `error/1` with a `%LlmCall.Error{}`. `transport: :sse` is the default and opens nothing
 until the stream is reduced.

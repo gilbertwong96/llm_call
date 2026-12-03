@@ -201,29 +201,40 @@ defmodule LlmCall do
 
   # An option the WebSocket transport cannot honour is reported rather than dropped, the
   # same rule the rest of this module follows for a knob a codec cannot express. The check
-  # is on the value, not on the key: `on_event: nil` and `headers: nil` are how a caller
-  # spells "none", and the SSE path accepts both.
+  # is on the value: `on_event: nil`, `headers: nil` and `headers: []` are how a caller
+  # spells "none", and the SSE path accepts all three.
   defp reject_transport_option(opts, key, why) do
-    if Keyword.get(opts, key) != nil do
+    if absent?(key, Keyword.get(opts, key)) do
+      :ok
+    else
       {:error,
        invalid("#{inspect(key)} does not apply to the websocket transport: #{why}", :validation)}
-    else
-      :ok
     end
   end
 
+  defp absent?(_key, nil), do: true
+  defp absent?(:headers, []), do: true
+  defp absent?(_key, _value), do: false
+
   # A GenServer call on a dead process exits rather than returning; a caller naming a
   # connection that is gone gets the same tagged shape as any other transport failure.
+  # `rescue` covers a reference the runtime cannot even resolve — a `{:via, module, term}`
+  # whose module is not loaded raises `UndefinedFunctionError` out of `GenServer.whereis/1`.
   defp fetch_connection_client(connection) do
     {:ok, Connection.client(connection)}
+  rescue
+    error ->
+      {:error, unreachable(Exception.message(error))}
   catch
-    :exit, _reason ->
-      {:error,
-       %Error{
-         kind: :transport,
-         message: "the websocket connection is not running",
-         reason: :disconnected
-       }}
+    :exit, _reason -> {:error, unreachable("the process is not running")}
+  end
+
+  defp unreachable(detail) do
+    %Error{
+      kind: :transport,
+      message: "the websocket connection is not reachable: #{detail}",
+      reason: :disconnected
+    }
   end
 
   defp same_client(%Client{} = client, %Client{} = conn_client) do
@@ -655,7 +666,20 @@ defmodule LlmCall do
   # exists — the same rule as a misspelled `codec:`.
   defp validate_transport(nil), do: {:ok, :sse}
   defp validate_transport(:sse), do: {:ok, :sse}
-  defp validate_transport({:websocket, connection}), do: {:ok, {:websocket, connection}}
+
+  defp validate_transport({:websocket, connection}) do
+    if server?(connection) do
+      {:ok, {:websocket, connection}}
+    else
+      {:error,
+       invalid(
+         "transport: {:websocket, connection} needs a GenServer.server() — a pid, a " <>
+           "registered name, {:global, term} or {:via, module, term} — got: " <>
+           inspect(connection),
+         :validation
+       )}
+    end
+  end
 
   defp validate_transport(other),
     do:
@@ -664,6 +688,18 @@ defmodule LlmCall do
          "unknown transport #{inspect(other)}; accepted: :sse or {:websocket, connection}",
          :validation
        )}
+
+  # `GenServer.whereis/1` has clauses for exactly these shapes; anything else makes it raise
+  # a `FunctionClauseError` out of `stream/3`, which would be a crash where every
+  # neighbouring mistake — a misspelled codec, a misspelled transport — is a tagged error.
+  # `nil` is an atom but not a server: it is how a caller spells "unset".
+  defp server?(nil), do: false
+  defp server?(pid) when is_pid(pid), do: true
+  defp server?(name) when is_atom(name), do: true
+  defp server?({:global, _term}), do: true
+  defp server?({:via, _module, _term}), do: true
+  defp server?({_name, node}) when is_atom(node), do: true
+  defp server?(_other), do: false
 
   defp fetch_codec(%Client{} = client, opts) do
     name = Keyword.get(opts, :codec, @default_codec)

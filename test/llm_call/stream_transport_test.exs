@@ -133,6 +133,25 @@ defmodule LlmCall.StreamTransportTest do
     assert message =~ "connection"
   end
 
+  test "a connection that is not a GenServer server is a validation error, not a crash" do
+    # `GenServer.whereis/1` raises a `FunctionClauseError` on these, which used to escape
+    # `stream/3` — a crash where every neighbouring mistake is a tagged error.
+    for bad <- ["conn", {:no, :such, :name}, nil] do
+      assert {:error, %Error{kind: :validation, message: message}} =
+               LlmCall.stream(client(), request(), transport: {:websocket, bad})
+
+      assert message =~ "GenServer.server()"
+    end
+
+    # A name is a valid server shape; not running is a transport failure, not a typo.
+    assert {:error, %Error{kind: :transport}} =
+             LlmCall.stream(
+               client(),
+               request(),
+               transport: {:websocket, :llm_call_no_such_connection}
+             )
+  end
+
   test "headers: does not apply to the websocket transport" do
     connection = connect()
 
@@ -149,8 +168,8 @@ defmodule LlmCall.StreamTransportTest do
   end
 
   test "on_event: nil and headers: nil are how a caller spells \"none\" and are accepted" do
-    # The SSE path accepts both, so a host that keeps one option list must not be refused
-    # by the transport switch for repeating that shape.
+    # The SSE path accepts all three shapes, so a host that keeps one option list must not
+    # be refused by the transport switch for repeating them.
     connection = connect()
 
     assert {:ok, _stream} =
@@ -161,6 +180,25 @@ defmodule LlmCall.StreamTransportTest do
                on_event: nil,
                headers: nil
              )
+
+    assert {:ok, _stream} =
+             LlmCall.stream(
+               client(),
+               request(),
+               transport: {:websocket, connection},
+               headers: []
+             )
+  end
+
+  test "a reference the runtime cannot resolve is a transport error, not a raise" do
+    # `{:via, module, term}` is a valid server shape, but `GenServer.whereis/1` calls into
+    # that module; one that is not loaded raises before any exit is involved.
+    for bad <- [{:via, :no_such_via_module, :x}, {:global, :llm_call_no_such_global}] do
+      assert {:error, %Error{kind: :transport, message: message}} =
+               LlmCall.stream(client(), request(), transport: {:websocket, bad})
+
+      assert message =~ "not reachable"
+    end
   end
 
   test "a lane is a one-shot cursor, so reducing it again blocks" do
