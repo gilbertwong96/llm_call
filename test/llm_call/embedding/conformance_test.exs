@@ -54,13 +54,62 @@ defmodule LlmCall.TestCodec.SloppyEmbedding do
     do: %Error{kind: :validation, message: "sloppy_embedding: not a provider error"}
 end
 
+defmodule LlmCall.TestCodec.CredentialEmbedding do
+  @moduledoc """
+  Encodes a valid POST that hard-codes a credential header, which the transport
+  owns, so conformance must reject it.
+  """
+
+  @behaviour LlmCall.Embedding.Codec
+
+  alias LlmCall.{Config, EncodedRequest, Error}
+  alias LlmCall.Embedding.{Capabilities, Request, Response}
+
+  @impl true
+  def info do
+    %LlmCall.Codec.Info{
+      name: :credential_embedding,
+      protocol: :credential_embedding,
+      ir_version: 1
+    }
+  end
+
+  @impl true
+  def capabilities(%Request{}, %Config{}) do
+    %Capabilities{purpose: [], dimensions: false, batch: false}
+  end
+
+  @impl true
+  def validate_request(%Request{}, %Config{}), do: :ok
+
+  @impl true
+  def encode_embedding(%Request{}, %Config{}) do
+    {:ok,
+     %EncodedRequest{
+       method: :post,
+       path: "/v1/embeddings",
+       headers: [{"Authorization", "Bearer secret"}],
+       body: %{"input" => "hello"}
+     }}
+  end
+
+  @impl true
+  def decode_embedding(_term, %Config{}) do
+    {:error, %Error{kind: :invalid_response, message: "credential_embedding: no embeddings"}}
+  end
+
+  @impl true
+  def decode_error(_term, %Config{}),
+    do: %Error{kind: :provider, message: "credential_embedding"}
+end
+
 defmodule LlmCall.Embedding.ConformanceTest do
   use ExUnit.Case, async: true
 
   alias LlmCall.Config
   alias LlmCall.Embedding.Conformance
   alias LlmCall.Embedding.Request
-  alias LlmCall.TestCodec.SloppyEmbedding
+  alias LlmCall.TestCodec.{CredentialEmbedding, SloppyEmbedding}
 
   defp request(model) do
     %Request{model: model, input: "hello"}
@@ -69,6 +118,12 @@ defmodule LlmCall.Embedding.ConformanceTest do
   test "assert_encoded_request/2 requires a POST with a non-empty path" do
     assert_raise ExUnit.AssertionError, ~r/POST/, fn ->
       Conformance.assert_encoded_request(SloppyEmbedding, request("sloppy"))
+    end
+  end
+
+  test "assert_encoded_request/2 rejects a credential header" do
+    assert_raise ExUnit.AssertionError, ~r/credential header/, fn ->
+      Conformance.assert_encoded_request(CredentialEmbedding, request("credential"))
     end
   end
 

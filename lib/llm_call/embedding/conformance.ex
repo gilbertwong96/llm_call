@@ -53,6 +53,13 @@ defmodule LlmCall.Embedding.Conformance do
                    "got: #{inspect(header)}"
         end
 
+        names = Enum.map(encoded.headers, fn {name, _value} -> String.downcase(name) end)
+
+        for forbidden <- LlmCall.Conformance.credential_headers() do
+          refute forbidden in names,
+                 "#{label} encoded request contains a credential header #{inspect(forbidden)}"
+        end
+
         assert is_map(encoded.body),
                "#{label} encoded body must be a map, got: #{inspect(encoded.body)}"
 
