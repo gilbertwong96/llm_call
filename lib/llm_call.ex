@@ -75,28 +75,8 @@ defmodule LlmCall do
           {:ok, LlmCall.Response.t()} | {:error, Error.t()}
   def complete(client, request, opts \\ [])
 
-  def complete(%Client{} = client, %LlmCall.Request{} = request, opts) do
-    with :ok <- validate_call_options(opts, @call_options),
-         :ok <- validate_headers(opts[:headers]),
-         :ok <- reject_streaming(request),
-         {:ok, codec} <- fetch_codec(client, opts),
-         :ok <- require_callback(codec, :encode_request, 2),
-         :ok <- require_callback(codec, :decode_response, 2),
-         :ok <- require_callback(codec, :decode_error, 2),
-         {:ok, request} <- Tools.normalize_request(request, codec),
-         {:ok, encoded} <- call_encode(codec, :encode_request, request, client.config) do
-      traced(client, :complete, codec, request.model, fn ->
-        client
-        |> call_and_decode(
-          encoded,
-          codec,
-          &codec.decode_response(&1, client.config),
-          opts[:headers]
-        )
-        |> check_decoded(LlmCall.Response, "decode_response/2")
-      end)
-    end
-  end
+  def complete(%Client{} = client, %LlmCall.Request{} = request, opts),
+    do: dispatch(client, completion_family(), request, opts)
 
   def complete(client, request, _opts),
     do:
@@ -253,7 +233,7 @@ defmodule LlmCall do
   defp sse_stream(%Client{} = client, %LlmCall.Request{} = request, opts) do
     request = %{request | stream: true}
 
-    with {:ok, codec} <- fetch_codec(client, opts),
+    with {:ok, codec} <- fetch_codec(client, opts, completion_family()),
          :ok <- require_callback(codec, :init_stream, 2),
          :ok <- require_callback(codec, :decode_stream_event, 3),
          :ok <- require_callback(codec, :finish_stream, 2),
@@ -287,31 +267,75 @@ defmodule LlmCall do
           {:ok, LlmCall.Media.Response.t()} | {:error, Error.t()}
   def generate(client, request, opts \\ [])
 
-  def generate(%Client{} = client, %LlmCall.Media.Request{} = request, opts) do
-    with :ok <- validate_call_options(opts, @call_options),
-         :ok <- validate_headers(opts[:headers]),
-         {:ok, codec} <- fetch_media_codec(client, opts),
-         :ok <- require_callback(codec, :encode_submit, 2),
-         :ok <- require_callback(codec, :decode_submit, 2),
-         :ok <- require_callback(codec, :decode_error, 2),
-         {:ok, encoded} <- call_encode(codec, :encode_submit, request, client.config) do
-      traced(client, :generate, codec, request.model, fn ->
-        client
-        |> call_and_decode(
-          encoded,
-          codec,
-          &codec.decode_submit(&1, client.config),
-          opts[:headers]
-        )
-        |> check_decoded(LlmCall.Media.Response, "decode_submit/2")
-      end)
-    end
-  end
+  def generate(%Client{} = client, %LlmCall.Media.Request{} = request, opts),
+    do: dispatch(client, media_family(), request, opts)
 
   def generate(client, request, _opts),
     do:
       {:error,
        not_a_client_and_request(client, request, "%LlmCall.Client{}", "%LlmCall.Media.Request{}")}
+
+  # One entry per operation family: how its codec is named, and the hooks that run before
+  # the codec is fetched and before the request is encoded.
+  defp completion_family do
+    %{
+      codec: :default,
+      before_codec: &reject_streaming/1,
+      before_encode: &normalize_completion/2,
+      encode: :encode_request,
+      decode: :decode_response,
+      response: LlmCall.Response,
+      operation: :complete
+    }
+  end
+
+  defp media_family do
+    %{
+      codec: :required,
+      before_codec: nil,
+      before_encode: nil,
+      encode: :encode_submit,
+      decode: :decode_submit,
+      response: LlmCall.Media.Response,
+      operation: :generate
+    }
+  end
+
+  # The one path both families take. The order is observable: a bad call option and bad
+  # headers are reported before a family hook, a hook before the codec lookup, and the
+  # codec's callbacks before the request is normalized or encoded.
+  defp dispatch(%Client{} = client, family, request, opts) do
+    with :ok <- validate_call_options(opts, @call_options),
+         :ok <- validate_headers(opts[:headers]),
+         :ok <- before_codec(family, request),
+         {:ok, codec} <- fetch_codec(client, opts, family),
+         :ok <- require_callback(codec, family.encode, 2),
+         :ok <- require_callback(codec, family.decode, 2),
+         :ok <- require_callback(codec, :decode_error, 2),
+         {:ok, request} <- before_encode(family, request, codec),
+         {:ok, encoded} <- call_encode(codec, family.encode, request, client.config) do
+      traced(client, family.operation, codec, request.model, fn ->
+        client
+        |> call_and_decode(
+          encoded,
+          codec,
+          &apply(codec, family.decode, [&1, client.config]),
+          opts[:headers]
+        )
+        |> check_decoded(family.response, "#{family.decode}/2")
+      end)
+    end
+  end
+
+  defp before_codec(%{before_codec: nil}, _request), do: :ok
+
+  defp before_codec(%{before_codec: fun}, request), do: fun.(request)
+
+  defp before_encode(%{before_encode: nil}, request, _codec), do: {:ok, request}
+
+  defp before_encode(%{before_encode: fun}, request, codec), do: fun.(request, codec)
+
+  defp normalize_completion(request, codec), do: Tools.normalize_request(request, codec)
 
   @doc """
   Advances a media operation.
@@ -349,7 +373,7 @@ defmodule LlmCall do
   def poll(%Client{} = client, %EncodedRequest{} = encoded, opts) do
     with :ok <- validate_call_options(opts, @call_options),
          :ok <- validate_headers(opts[:headers]),
-         {:ok, codec} <- fetch_media_codec(client, opts),
+         {:ok, codec} <- fetch_codec(client, opts, media_family()),
          :ok <- require_callback(codec, :decode_operation, 2),
          :ok <- require_callback(codec, :decode_error, 2) do
       traced(client, :poll, codec, nil, fn ->
@@ -701,22 +725,21 @@ defmodule LlmCall do
   defp server?({_name, node}) when is_atom(node), do: true
   defp server?(_other), do: false
 
-  defp fetch_codec(%Client{} = client, opts) do
-    name = Keyword.get(opts, :codec, @default_codec)
-
-    case Client.codec(client, name) do
-      nil -> {:error, undeclared(client, name)}
-      codec -> {:ok, codec}
+  defp fetch_codec(%Client{} = client, opts, family) do
+    with {:ok, name} <- codec_name(opts, family.codec) do
+      case Client.codec(client, name) do
+        nil -> {:error, undeclared(client, name)}
+        codec -> {:ok, codec}
+      end
     end
   end
 
-  defp fetch_media_codec(%Client{} = client, opts) do
+  defp codec_name(opts, :default), do: {:ok, Keyword.get(opts, :codec, @default_codec)}
+
+  defp codec_name(opts, :required) do
     case Keyword.fetch(opts, :codec) do
       {:ok, name} ->
-        case Client.codec(client, name) do
-          nil -> {:error, undeclared(client, name)}
-          codec -> {:ok, codec}
-        end
+        {:ok, name}
 
       :error ->
         {:error,
