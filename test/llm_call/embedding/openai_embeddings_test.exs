@@ -139,6 +139,15 @@ defmodule LlmCall.Embedding.Dialect.OpenAI.EmbeddingsTest do
              Embeddings.decode_error(error_payload(), %Config{})
   end
 
+  test "an empty data list names the empty data list" do
+    # The payload does have the key, so the message says what is wrong rather than
+    # claiming the embedding data is absent.
+    assert {:error, %Error{kind: :invalid_response, message: message}} =
+             Embeddings.decode_embedding(%{"data" => []}, %Config{})
+
+    assert message =~ "payload has an empty data list"
+  end
+
   test "a payload that is not an embedding response is an invalid_response error" do
     for payload <- [%{}, %{"data" => []}, %{"data" => [%{"index" => 0}]}] do
       assert {:error, %Error{kind: :invalid_response}} =

@@ -70,6 +70,10 @@ defmodule LlmCall.Embedding.Dialect.OpenAI.Embeddings do
     end
   end
 
+  def decode_embedding(%{"data" => []}, %Config{} = _config) do
+    {:error, invalid_response("payload has an empty data list")}
+  end
+
   def decode_embedding(_term, _config) do
     {:error, invalid_response("payload has no embedding data")}
   end

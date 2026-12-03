@@ -129,6 +129,15 @@ defmodule LlmCall.Embedding.Dialect.Gemini.BatchEmbedContentsTest do
              )
   end
 
+  test "an empty embeddings list names the empty embeddings list" do
+    # The payload does have the key, so the message says what is wrong rather than
+    # claiming the embedding data is absent.
+    assert {:error, %Error{kind: :invalid_response, message: message}} =
+             BatchEmbedContents.decode_embedding(%{"embeddings" => []}, %Config{})
+
+    assert message =~ "payload has an empty embeddings list"
+  end
+
   test "a payload without embeddings is an invalid_response error" do
     for payload <- [
           %{},
