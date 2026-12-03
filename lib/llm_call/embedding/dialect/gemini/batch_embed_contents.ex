@@ -24,6 +24,8 @@ defmodule LlmCall.Embedding.Dialect.Gemini.BatchEmbedContents do
 
   use LlmCall.Embedding.Dialect.Adapter, codec: :gemini_embeddings, namespaces: [:gemini]
 
+  alias LlmCall.Embedding.Dialect.Helpers, as: EmbeddingHelpers
+
   @api_version "v1beta"
   @headers [{"content-type", "application/json"}]
   @reserved_keys ~w(requests)
@@ -124,20 +126,14 @@ defmodule LlmCall.Embedding.Dialect.Gemini.BatchEmbedContents do
 
   defp decode_usage(_usage), do: nil
 
-  defp validate_params(params) when is_map(params),
-    do: Helpers.validate_param_keys(params, [], @codec)
-
-  defp validate_params(_params), do: Helpers.error(@codec, "params must be a map")
+  defp validate_params(params), do: EmbeddingHelpers.validate_params(params, @codec)
 
   defp validate_provider_options(request, config) do
     Helpers.validate_option_keys(provider_options(request, config), @reserved_keys, @codec)
   end
 
-  defp provider_options(request, config) do
-    Config.provider_options(request, config) |> Map.get(:gemini, %{})
-  end
+  defp provider_options(request, config),
+    do: EmbeddingHelpers.provider_options(request, config, :gemini)
 
-  defp invalid_response(message) do
-    %Error{kind: :invalid_response, message: "gemini_embeddings: " <> message}
-  end
+  defp invalid_response(message), do: EmbeddingHelpers.invalid_response(@codec, message)
 end

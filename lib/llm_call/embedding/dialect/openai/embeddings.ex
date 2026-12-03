@@ -18,6 +18,8 @@ defmodule LlmCall.Embedding.Dialect.OpenAI.Embeddings do
 
   use LlmCall.Embedding.Dialect.Adapter, codec: :openai_embeddings, namespaces: [:openai]
 
+  alias LlmCall.Embedding.Dialect.Helpers, as: EmbeddingHelpers
+
   @path "/v1/embeddings"
   @headers [{"content-type", "application/json"}]
   @reserved_keys ~w(model input dimensions)
@@ -123,10 +125,7 @@ defmodule LlmCall.Embedding.Dialect.OpenAI.Embeddings do
 
   defp decode_usage(_usage), do: nil
 
-  defp validate_params(params) when is_map(params),
-    do: Helpers.validate_param_keys(params, [], @codec)
-
-  defp validate_params(_params), do: Helpers.error(@codec, "params must be a map")
+  defp validate_params(params), do: EmbeddingHelpers.validate_params(params, @codec)
 
   defp validate_provider_options(request, config) do
     options = provider_options(request, config)
@@ -154,11 +153,8 @@ defmodule LlmCall.Embedding.Dialect.OpenAI.Embeddings do
 
   defp drop_nil_encoding_format(body), do: body
 
-  defp provider_options(request, config) do
-    Config.provider_options(request, config) |> Map.get(:openai, %{})
-  end
+  defp provider_options(request, config),
+    do: EmbeddingHelpers.provider_options(request, config, :openai)
 
-  defp invalid_response(message) do
-    %Error{kind: :invalid_response, message: "openai_embeddings: " <> message}
-  end
+  defp invalid_response(message), do: EmbeddingHelpers.invalid_response(@codec, message)
 end
