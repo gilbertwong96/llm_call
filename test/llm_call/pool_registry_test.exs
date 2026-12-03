@@ -150,7 +150,7 @@ defmodule LlmCall.PoolRegistryTest do
   defp await_absent(instance, origin, attempts) do
     case Finch.Pool.Manager.get_pool_mod(instance, origin) do
       :not_found -> :ok
-      _present -> Process.sleep(2) && await_absent(instance, origin, attempts - 1)
+      _present -> Process.sleep(10) && await_absent(instance, origin, attempts - 1)
     end
   end
 end
