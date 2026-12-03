@@ -8,10 +8,10 @@ defmodule LlmCall.Telemetry do
 
   Events cover the calls that decode a provider response — `LlmCall.complete/3`,
   `stream/3`, `generate/3`, `poll/3` and `embed/3`. A call that fails before the
-  request is built (a `:validation` error from `validate_request/2` or
-  `encode_request/2`) emits nothing: no request was made, and the caller already
-  holds the error. `LlmCall.execute/2` and `fetch/2` emit nothing here either: they
-  are Finch requests with a JSON body, already covered by
+  request is built (a `:validation` error from `validate_request/2` or the
+  family's encode callback) emits nothing: no request was made, and the caller
+  already holds the error. `LlmCall.execute/2` and `fetch/2` emit nothing here
+  either: they are Finch requests with a JSON body, already covered by
   `[:finch, :request, :start | :stop | :exception]`.
 
   Every event carries the same four metadata keys: `operation` (`:complete`,

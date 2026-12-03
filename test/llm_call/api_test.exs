@@ -304,8 +304,12 @@ defmodule LlmCall.ApiTest do
       end
     end
 
-    test "encode_embedding/3 and embedding_capabilities/3" do
-      for fun <- [&LlmCall.encode_embedding/3, &LlmCall.embedding_capabilities/3] do
+    test "encode_embedding/3, validate_embedding/3 and embedding_capabilities/3" do
+      for fun <- [
+            &LlmCall.encode_embedding/3,
+            &LlmCall.validate_embedding/3,
+            &LlmCall.embedding_capabilities/3
+          ] do
         assert {:error, %Error{kind: :validation, message: message}} =
                  fun.(Fake, %{"model" => "m"}, %Config{})
 

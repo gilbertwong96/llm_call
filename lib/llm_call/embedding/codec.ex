@@ -10,7 +10,8 @@ defmodule LlmCall.Embedding.Codec do
   across the completion and media behaviours.
 
   An embedding codec has no stream and no operation to poll: one call is one wire
-  request that returns vectors.
+  request that returns vectors. `encode_embedding/2` validates first, like the
+  completion side.
   """
 
   @callback info() :: LlmCall.Codec.Info.t()

@@ -635,7 +635,7 @@ defmodule LlmCall do
     {:error, Error.from_transport(reason)}
   end
 
-  # The emitting wrapper for the four calls that decode a provider response. It is
+  # The emitting wrapper for the calls that decode a provider response. It is
   # here, not in `call_and_decode/5`, because the metadata needs the operation name
   # and the model, and because `execute/2` and `fetch/2` go through `perform/3` and
   # must not emit.
@@ -794,7 +794,8 @@ defmodule LlmCall do
 
   defp codec_name(opts, %{codec: :default}), do: {:ok, Keyword.get(opts, :codec, @default_codec)}
 
-  defp codec_name(opts, %{codec: :required, required_message: message}) do
+  defp codec_name(opts, %{codec: :required, required_message: message})
+       when is_binary(message) do
     case Keyword.fetch(opts, :codec) do
       {:ok, name} -> {:ok, name}
       :error -> {:error, invalid(message, :validation)}

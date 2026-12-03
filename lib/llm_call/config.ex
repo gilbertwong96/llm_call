@@ -113,7 +113,10 @@ defmodule LlmCall.Config do
   with the request value winning per key, so a nested native object keeps the
   config keys the request does not repeat.
   """
-  @spec provider_options(LlmCall.Request.t() | LlmCall.Media.Request.t(), t()) :: map()
+  @spec provider_options(
+          LlmCall.Request.t() | LlmCall.Media.Request.t() | LlmCall.Embedding.Request.t(),
+          t()
+        ) :: map()
   def provider_options(%{provider_options: request_options}, %__MODULE__{
         default_provider_options: default_options
       }) do

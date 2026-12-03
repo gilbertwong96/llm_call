@@ -2189,9 +2189,10 @@ reports no usage emits `:stop` with `outcome: :ok` and no token measurements, so
 a sum over `input_tokens` counts only the calls that reported it.
 
 A call that fails before the request is built — a `:validation` error from
-`validate_request/2` or `encode_request/2` — emits nothing: no request was made,
-and the caller already holds the error synchronously. `duration` therefore always
-means wire time, not the time a broken request spent being rejected.
+`validate_request/2` or the family's encode callback — emits nothing: no request
+was made, and the caller already holds the error synchronously. `duration`
+therefore always means wire time, not the time a broken request spent being
+rejected.
 
 `:first_event` fires on the first event yielded, so a stream that yields none — an
 empty body, or an error status — never emits it. `:first_text` fires on the first
