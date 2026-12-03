@@ -2,10 +2,16 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection.Stream do
   @moduledoc """
   The lazy `Enumerable` over one Responses WebSocket lane.
 
-  Returned by `LlmCall.Dialect.OpenAI.Responses.Connection.create/3`. Events are
+  Returned by `LlmCall.Dialect.OpenAI.Responses.Connection.create/3`, or by
+  `LlmCall.stream/3` with `transport: {:websocket, connection}`. Events are
   `LlmCall.StreamEvent` structs, decoded by the Responses codec. A connection
   failure raises `LlmCall.WS.Error`; `{:halt, acc}` stops receiving
   and unsubscribes the lane.
+
+  It is a **one-shot cursor**. Reduce it in the process that created the lane — anywhere
+  else raises — and reduce it once: the lane is dropped from the connection on every
+  terminal path, so a second reduce waits for messages that will never arrive. For
+  another response, call `stream/3` or `create/3` again.
   """
 
   defstruct [:connection, :stream_id, :ref, :subscriber]

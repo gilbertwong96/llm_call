@@ -166,7 +166,11 @@ encodes with its own Responses codec, delivers events to that process, and owns 
 handshake — pass `headers:` to `Connection.start_link/1` instead. A failure raises
 `LlmCall.WS.Error` where the SSE path raises `LlmCall.HTTP.Error`; both answer
 `error/1` with a `%LlmCall.Error{}`. `transport: :sse` is the default and opens nothing
-until the stream is reduced.
+until the stream is reduced. One asymmetry worth knowing before switching: a WebSocket
+lane emits no `[:llm_call, :stream, ...]` events. `%LlmCall.Stream{}` emits
+`:start`, `:first_event`, `:first_text`, `:stop` and `:exception`; the connection and its
+lanes emit none, so a latency or throughput dashboard built on those series has nothing
+to read on this transport.
 
 A reasoning block spans several events. The text arrives incrementally, and a
 provider that signs its thinking blocks sends the signature in its own event, with

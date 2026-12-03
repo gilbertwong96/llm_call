@@ -73,6 +73,20 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection do
 
   @type t :: GenServer.server()
 
+  @doc """
+  Starts the connection and connects immediately.
+
+  `client:` is required and must declare `LlmCall.Dialect.OpenAI.Responses` in its
+  `codecs`, because every lane is encoded with that codec: a client that does not is
+  `{:error, :responses_codec_required}`, refused before the handshake rather than after
+  it. A `{:sigv4, _}` client is `{:error, :sigv4_websocket_unsupported}`, since the
+  handshake cannot be signed.
+
+  `headers:` belongs here and not on a call: this is where the handshake happens, and
+  `LlmCall.stream/3` refuses `headers:` for that reason. The process is the caller's to
+  supervise — one per client, meaning base URL and credential — and it reconnects on its
+  own until `max_age_ms`.
+  """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
