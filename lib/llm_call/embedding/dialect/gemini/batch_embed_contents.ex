@@ -18,8 +18,13 @@ defmodule LlmCall.Embedding.Dialect.Gemini.BatchEmbedContents do
   list.
 
   `provider_options.gemini` merges into the top-level body, where `requests` is
-  reserved. Usage carries `input_tokens` from `usageMetadata.promptTokenCount`; the
-  provider sends no total.
+  reserved and the only field the endpoint reads, so a per-entry field such as
+  `title` cannot be expressed: sent at the top level it is a provider error, not a
+  validation error.
+
+  The documented `batchEmbedContents` response carries only `embeddings`; when a
+  `usageMetadata` does appear, `input_tokens` comes from `promptTokenCount` and no
+  total is read.
   """
 
   use LlmCall.Embedding.Dialect.Adapter, codec: :gemini_embeddings, namespaces: [:gemini]
