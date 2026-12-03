@@ -499,7 +499,7 @@ Initial canonical content types:
 
 - `%LlmCall.Content.Text{text: String.t()}`
 - `%LlmCall.Content.Image{source: source(), media_type: String.t() | nil}`
-- `%LlmCall.Content.File{source: source(), media_type: String.t() | nil, filename: String.t() | nil}
+- `%LlmCall.Content.File{source: source(), media_type: String.t() | nil, filename: String.t() | nil}`
 - `%LlmCall.Content.Video{source: source(), media_type: String.t() | nil}`
 - `%LlmCall.ToolCall{}`
 - `%LlmCall.ToolResult{}`
@@ -2126,6 +2126,8 @@ the wire boundary; this section records the split so the core does not drift.
    struct and codec behaviour, reached through its own entry point (`generate/3`,
    `embed/3`) instead of growing `Request`. Rerank would follow the same shape. A
    family supplies:
+
+   #### 25.3.1 A family's parts
 
    - **IR** — the request, response (including `raw`), capabilities structs, and
      the unit type of its result: `Media.Response` holds assets,

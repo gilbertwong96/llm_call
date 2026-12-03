@@ -6,8 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-03
+
 ### Added
 
+- `LlmCall.stream/3` takes `transport:`: `:sse` (the default, unchanged) or
+  `{:websocket, connection}`, which runs the call over a
+  `LlmCall.Dialect.OpenAI.Responses.Connection` and returns that lane's stream. The events
+  are the same `%StreamEvent{}` sequence and a failure carries the same `%LlmCall.Error{}`,
+  so a host that branches on a transport setting reduces one shape instead of two. `codec:`,
+  `on_event:` and `headers:` are `:validation` errors for the WebSocket transport — the
+  connection names its codec, delivers events itself and owns the handshake — and the
+  `client` given to `stream/3` must be the connection's, because the connection supplies
+  the credential and the codec.
 - The embedding family — the third operation family, and the second written as a
   separate IR rather than a field on `Request`: `LlmCall.Embedding.Request` (`model`,
   `input`, `purpose`, `dimensions`, `provider_options`, `params`),
@@ -52,20 +63,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `complete/3`, `generate/3` and `embed/3` dispatch through one pipeline in
   `LlmCall`; behaviour, adapter macro and conformance module stay per-family. No
   public API change.
-
-## 0.6.0 - 2026-12-03
-
-### Added
-
-- `LlmCall.stream/3` takes `transport:`: `:sse` (the default, unchanged) or
-  `{:websocket, connection}`, which runs the call over a
-  `LlmCall.Dialect.OpenAI.Responses.Connection` and returns that lane's stream. The events
-  are the same `%StreamEvent{}` sequence and a failure carries the same `%LlmCall.Error{}`,
-  so a host that branches on a transport setting reduces one shape instead of two. `codec:`,
-  `on_event:` and `headers:` are `:validation` errors for the WebSocket transport — the
-  connection names its codec, delivers events itself and owns the handshake — and the
-  `client` given to `stream/3` must be the connection's, because the connection supplies
-  the credential and the codec.
 
 ### Fixed
 

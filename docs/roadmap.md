@@ -204,6 +204,13 @@ open. The other asymmetry left standing is observability: a lane emits no
 `[:llm_call, :stream, ...]` while `%LlmCall.Stream{}` emits five, which is documented but
 not yet closed.
 
+The embedding family is the rest of the release: the first operation family added since
+0.1, built as the row in §7.3 describes — a small IR (`LlmCall.Embedding.Request`,
+`.Vector`, `.Response`, `.Capabilities`) with both client tiers (`embed/3` and the
+transport-free encode/decode functions) and three adapters: OpenAI `POST /v1/embeddings`,
+Gemini `batchEmbedContents`, and Bedrock's `InvokeModel`, which reuses the signer the 0.3
+auth family built.
+
 ## 7. Further operation families
 
 0.1 ships two operation families — completion (`LlmCall.Codec`) and media generation
@@ -248,7 +255,7 @@ shipped.
 
 | Operation | Canonical shape | New family | Demand | Plan |
 | --- | --- | --- | --- | --- |
-| Embeddings | `{model, input, dimensions?}` → vectors + usage | yes, small | highest: a conversation library is almost always paired with a vector store | delivered, unreleased; rerank did not ship with it |
+| Embeddings | `{model, input, dimensions?}` → vectors + usage | yes, small | highest: a conversation library is almost always paired with a vector store | delivered in 0.6; rerank did not ship with it |
 | Rerank | `{model, query, documents, top_n?}` → ordered scores | shares the vector family | medium, narrow vendor set | next minor |
 | Speech | text in, media bytes out | media-shaped | medium-low | after the family refactor (7.2) |
 | Transcription | bytes in, text and segments out; needs the multipart boundary the transport deliberately does not own (design §23.7) | yes | medium | after the family refactor, once that boundary has a design |
@@ -267,13 +274,9 @@ transport's two-pool shape and the error vocabulary that makes its failures legi
 (0.4), and a raw block in `system:`, which is how a cache breakpoint reaches the stable
 prefix (0.5). The table above is therefore an order, not a schedule.
 
-Embeddings, the first row, is the first family added since 0.1. It arrived in the
-unreleased release as the row describes — a small IR (`LlmCall.Embedding.Request`,
-`.Vector`, `.Response`, `.Capabilities`) with both client tiers and three adapters:
-OpenAI `POST /v1/embeddings`, Gemini `batchEmbedContents`, and Bedrock's
-`InvokeModel`, which reuses the signer the 0.3 auth family built. Rerank did not
-arrive with it and remains the next family; why its Bedrock cost is the codec alone
-is the paragraph above.
+Embeddings, the first row, arrived in 0.6; §6 records what it contains. Rerank did not
+arrive with it and remains the next family; why its Bedrock cost is the codec alone is
+the paragraph above.
 
 The §7.2 refactor landed before it, narrower than the paragraph describes:
 `complete/3`, `generate/3` and `embed/3` share one dispatch in `LlmCall`, while the

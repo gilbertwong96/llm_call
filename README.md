@@ -770,7 +770,9 @@ embedding adapter `use`s `LlmCall.Embedding.Dialect.Adapter` (with `codec:` and
 `namespaces:`) and supplies `info/0`, `capabilities/2`, `encode_embedding/2`,
 `decode_embedding/2`, `decode_error/2`, `validate_params/1` and
 `validate_provider_options/2`; there too the macro injects `validate_request/2`.
-Share validation through `LlmCall.Dialect.Helpers` instead of reimplementing it.
+Share validation through `LlmCall.Dialect.Helpers`, or through
+`LlmCall.Embedding.Dialect.Helpers` for an embedding adapter, instead of
+reimplementing it.
 See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 OpenAI-compatible endpoints (Groq, DeepSeek, Together, vLLM, Ollama's OpenAI
