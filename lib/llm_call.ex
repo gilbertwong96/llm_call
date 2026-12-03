@@ -6,9 +6,9 @@ defmodule LlmCall do
   protocol headers a provider expects, and turns provider response terms into a
   provider-neutral response.
 
-  It ships a one-call client (`complete/3`, `stream/3`, `generate/3`, `poll/3`) on
-  top of Finch and a replaceable JSON layer, and keeps the encode/decode functions
-  for callers that already own a transport.
+  It ships a one-call client (`complete/3`, `stream/3`, `generate/3`, `poll/3`,
+  `embed/3`) on top of Finch and a replaceable JSON layer, and keeps the
+  encode/decode functions for callers that already own a transport.
 
       client = MyApp.Anthropic.client(api_key: System.fetch_env!("ANTHROPIC_API_KEY"))
       {:ok, response} = LlmCall.complete(client, request)
@@ -275,11 +275,53 @@ defmodule LlmCall do
       {:error,
        not_a_client_and_request(client, request, "%LlmCall.Client{}", "%LlmCall.Media.Request{}")}
 
-  # One entry per operation family: how its codec is named, and the hooks that run before
-  # the codec is fetched and before the request is encoded.
+  @doc """
+  Turns text into vectors.
+
+  `codec:` is required and names an entry in the provider's `codecs` map (for
+  example `:embeddings`). The codec validates and encodes the input, one string or
+  a batch, and decodes the response into `%LlmCall.Embedding.Response{}` whose
+  `embeddings` are ordered by `index`, so they line up with the request's `input`.
+  """
+  @spec embed(Client.t(), LlmCall.Embedding.Request.t(), keyword()) ::
+          {:ok, LlmCall.Embedding.Response.t()} | {:error, Error.t()}
+  def embed(client, request, opts \\ [])
+
+  def embed(%Client{} = client, %LlmCall.Embedding.Request{} = request, opts),
+    do: dispatch(client, embedding_family(), request, opts)
+
+  def embed(client, request, _opts),
+    do:
+      {:error,
+       not_a_client_and_request(
+         client,
+         request,
+         "%LlmCall.Client{}",
+         "%LlmCall.Embedding.Request{}"
+       )}
+
+  # The descriptor `dispatch/4` takes, one map per family. `codec` says whether `codec:`
+  # is defaulted or required; `required_message` is the error a required family reports
+  # when the option is missing, and nil for a family that defaults it. `before_codec` and
+  # `before_encode` are the hooks around the encode: the first runs before the codec is
+  # fetched, the second once it is known. `encode` and `decode` name the codec callbacks,
+  # `response` the struct a successful decode must return, and `operation` the telemetry
+  # operation the call is reported under.
+  @typep family :: %{
+           codec: :default | :required,
+           required_message: String.t() | nil,
+           before_codec: (term() -> :ok | {:error, Error.t()}) | nil,
+           before_encode: (term(), module() -> {:ok, term()} | {:error, Error.t()}) | nil,
+           encode: atom(),
+           decode: atom(),
+           response: module(),
+           operation: Telemetry.operation()
+         }
+
   defp completion_family do
     %{
       codec: :default,
+      required_message: nil,
       before_codec: &reject_streaming/1,
       before_encode: &normalize_completion/2,
       encode: :encode_request,
@@ -292,6 +334,7 @@ defmodule LlmCall do
   defp media_family do
     %{
       codec: :required,
+      required_message: "a media call requires codec: (for example codec: :images)",
       before_codec: nil,
       before_encode: nil,
       encode: :encode_submit,
@@ -301,9 +344,24 @@ defmodule LlmCall do
     }
   end
 
-  # The one path both families take. The order is observable: a bad call option and bad
+  defp embedding_family do
+    %{
+      codec: :required,
+      required_message: "an embedding call requires codec: (for example codec: :embeddings)",
+      before_codec: nil,
+      before_encode: nil,
+      encode: :encode_embedding,
+      decode: :decode_embedding,
+      response: LlmCall.Embedding.Response,
+      operation: :embed
+    }
+  end
+
+  # The one path every family takes. The order is observable: a bad call option and bad
   # headers are reported before a family hook, a hook before the codec lookup, and the
   # codec's callbacks before the request is normalized or encoded.
+  @spec dispatch(Client.t(), family(), term(), keyword()) ::
+          {:ok, term()} | {:error, Error.t()}
   defp dispatch(%Client{} = client, family, request, opts) do
     with :ok <- validate_call_options(opts, @call_options),
          :ok <- validate_headers(opts[:headers]),
@@ -726,7 +784,7 @@ defmodule LlmCall do
   defp server?(_other), do: false
 
   defp fetch_codec(%Client{} = client, opts, family) do
-    with {:ok, name} <- codec_name(opts, family.codec) do
+    with {:ok, name} <- codec_name(opts, family) do
       case Client.codec(client, name) do
         nil -> {:error, undeclared(client, name)}
         codec -> {:ok, codec}
@@ -734,16 +792,12 @@ defmodule LlmCall do
     end
   end
 
-  defp codec_name(opts, :default), do: {:ok, Keyword.get(opts, :codec, @default_codec)}
+  defp codec_name(opts, %{codec: :default}), do: {:ok, Keyword.get(opts, :codec, @default_codec)}
 
-  defp codec_name(opts, :required) do
+  defp codec_name(opts, %{codec: :required, required_message: message}) do
     case Keyword.fetch(opts, :codec) do
-      {:ok, name} ->
-        {:ok, name}
-
-      :error ->
-        {:error,
-         invalid("a media call requires codec: (for example codec: :images)", :validation)}
+      {:ok, name} -> {:ok, name}
+      :error -> {:error, invalid(message, :validation)}
     end
   end
 
@@ -1041,6 +1095,68 @@ defmodule LlmCall do
 
   def media_capabilities(_codec, request, _config),
     do: {:error, not_a_request(request, "%LlmCall.Media.Request{}")}
+
+  @doc """
+  Encodes a request into one protocol's embedding endpoint.
+
+  The codec validates first; an input or a knob it cannot carry is a typed error.
+  """
+  @spec encode_embedding(module(), LlmCall.Embedding.Request.t(), Config.t()) ::
+          {:ok, LlmCall.EncodedRequest.t()} | {:error, Error.t()}
+  def encode_embedding(codec, request, config \\ Config.new())
+
+  def encode_embedding(codec, %LlmCall.Embedding.Request{} = request, config) do
+    with :ok <- require_callback(codec, :encode_embedding, 2) do
+      codec.encode_embedding(request, config)
+    end
+  end
+
+  def encode_embedding(_codec, request, _config),
+    do: {:error, not_a_request(request, "%LlmCall.Embedding.Request{}")}
+
+  @doc "Decodes one provider response term into vectors ordered by `index`."
+  @spec decode_embedding(module(), LlmCall.wire_value(), Config.t()) ::
+          {:ok, LlmCall.Embedding.Response.t()} | {:error, Error.t()}
+  def decode_embedding(codec, term, config \\ Config.new()) do
+    with :ok <- require_callback(codec, :decode_embedding, 2) do
+      codec.decode_embedding(term, config)
+    end
+  end
+
+  @doc "Checks an embedding request against the fields a codec can represent."
+  @spec validate_embedding(module(), LlmCall.Embedding.Request.t(), Config.t()) ::
+          :ok | {:error, Error.t()}
+  def validate_embedding(codec, request, config \\ Config.new())
+
+  def validate_embedding(codec, %LlmCall.Embedding.Request{} = request, config) do
+    with :ok <- require_callback(codec, :encode_embedding, 2),
+         :ok <- require_callback(codec, :validate_request, 2) do
+      codec.validate_request(request, config)
+    end
+  end
+
+  def validate_embedding(_codec, request, _config),
+    do: {:error, not_a_request(request, "%LlmCall.Embedding.Request{}")}
+
+  @doc """
+  Describes the embedding surface a codec declares.
+
+  Returns a typed error when the module implements another family's behaviour
+  instead.
+  """
+  @spec embedding_capabilities(module(), LlmCall.Embedding.Request.t(), Config.t()) ::
+          {:ok, LlmCall.Embedding.Capabilities.t()} | {:error, Error.t()}
+  def embedding_capabilities(codec, request, config \\ Config.new())
+
+  def embedding_capabilities(codec, %LlmCall.Embedding.Request{} = request, config) do
+    with :ok <- require_callback(codec, :encode_embedding, 2),
+         :ok <- require_callback(codec, :capabilities, 2) do
+      {:ok, codec.capabilities(request, config)}
+    end
+  end
+
+  def embedding_capabilities(_codec, request, _config),
+    do: {:error, not_a_request(request, "%LlmCall.Embedding.Request{}")}
 
   defp require_owner(codec, %StreamState{codec: codec}), do: :ok
 

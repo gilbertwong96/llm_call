@@ -2163,7 +2163,7 @@ silently closed.
 | Event | Measurements | Metadata added by `:stop` |
 | --- | --- | --- |
 | `[:llm_call, :request, :start]` | `system_time` | — |
-| `[:llm_call, :request, :stop]` | `duration`, token counts | `outcome`, then `stop_reason` or `error_kind` / `status` / `retryable` / `retry_after_ms` |
+| `[:llm_call, :request, :stop]` | `duration`, token counts | `outcome`, then `stop_reason` (a completion) or `error_kind` / `status` / `retryable` / `retry_after_ms` |
 | `[:llm_call, :request, :exception]` | `duration` | `kind`, `reason`, `stacktrace` |
 | `[:llm_call, :stream, :start]` | `system_time` | — |
 | `[:llm_call, :stream, :first_event]` | `duration` | — |
@@ -2171,8 +2171,9 @@ silently closed.
 | `[:llm_call, :stream, :stop]` | `duration` | `outcome`, `status`, `events` |
 | `[:llm_call, :stream, :exception]` | `duration` | `kind`, `reason`, `stacktrace` |
 
-Every event carries `operation` (`:complete`, `:stream`, `:generate`, `:poll`),
-`provider`, `codec` and `model` (`nil` for `poll/3`, which has no request).
+Every event carries `operation` (`:complete`, `:stream`, `:generate`, `:poll`,
+`:embed`), `provider`, `codec` and `model` (`nil` for `poll/3`, which has no
+request).
 
 Times are native units (`System.monotonic_time/0`); convert with
 `System.convert_time_unit/3`, `:native` to `:millisecond`. The token counts are
@@ -2181,6 +2182,11 @@ measurements, not metadata, so
 **omitted**, never zero: `Usage` distinguishes "not reported" (`nil`) from
 "reported zero", and a `0` in `cache_read_tokens` is a different fact from no
 cache field at all.
+
+`embed/3` reports what an embedding provider counts — `input_tokens` and
+`total_tokens` — and none of the completion-only keys. A codec whose provider
+reports no usage emits `:stop` with `outcome: :ok` and no token measurements, so
+a sum over `input_tokens` counts only the calls that reported it.
 
 A call that fails before the request is built — a `:validation` error from
 `validate_request/2` or `encode_request/2` — emits nothing: no request was made,

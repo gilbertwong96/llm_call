@@ -149,6 +149,22 @@ defmodule LlmCall.ApiTest do
     end
   end
 
+  test "embedding dispatch rejects a chat codec instead of raising" do
+    embedding = %LlmCall.Embedding.Request{model: "m", input: "hi"}
+
+    for fun <- [:encode_embedding, :validate_embedding, :embedding_capabilities] do
+      assert {:error, %Error{kind: :validation, message: message}} =
+               apply(LlmCall, fun, [Fake, embedding])
+
+      assert message =~ "does not export"
+    end
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             LlmCall.decode_embedding(Fake, %{"embeddings" => []})
+
+    assert message =~ "does not export decode_embedding/2"
+  end
+
   test "streaming round trip through the public API" do
     config = %Config{capture_raw: :all}
     assert {:ok, %StreamState{} = state} = LlmCall.init_stream(Fake, request(), config)
@@ -285,6 +301,15 @@ defmodule LlmCall.ApiTest do
                  fun.(LlmCall.Media.Dialect.OpenAI.Images, %{"model" => "m"}, %Config{})
 
         assert message =~ "%LlmCall.Media.Request{}"
+      end
+    end
+
+    test "encode_embedding/3 and embedding_capabilities/3" do
+      for fun <- [&LlmCall.encode_embedding/3, &LlmCall.embedding_capabilities/3] do
+        assert {:error, %Error{kind: :validation, message: message}} =
+                 fun.(Fake, %{"model" => "m"}, %Config{})
+
+        assert message =~ "%LlmCall.Embedding.Request{}"
       end
     end
 

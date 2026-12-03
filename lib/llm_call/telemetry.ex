@@ -7,16 +7,16 @@ defmodule LlmCall.Telemetry do
   `:telemetry.attach_many/4`.
 
   Events cover the calls that decode a provider response — `LlmCall.complete/3`,
-  `stream/3`, `generate/3` and `poll/3`. A call that fails before the request is
-  built (a `:validation` error from `validate_request/2` or `encode_request/2`)
-  emits nothing: no request was made, and the caller already holds the error.
-  `LlmCall.execute/2` and `fetch/2` emit nothing here either: they are Finch
-  requests with a JSON body, already covered by
+  `stream/3`, `generate/3`, `poll/3` and `embed/3`. A call that fails before the
+  request is built (a `:validation` error from `validate_request/2` or
+  `encode_request/2`) emits nothing: no request was made, and the caller already
+  holds the error. `LlmCall.execute/2` and `fetch/2` emit nothing here either: they
+  are Finch requests with a JSON body, already covered by
   `[:finch, :request, :start | :stop | :exception]`.
 
   Every event carries the same four metadata keys: `operation` (`:complete`,
-  `:stream`, `:generate`, `:poll`), `provider`, `codec`, and `model` (`nil` for a
-  call that has no `%LlmCall.Request{}`, such as `poll/3`).
+  `:stream`, `:generate`, `:poll`, `:embed`), `provider`, `codec`, and `model`
+  (`nil` for a call that has no request, such as `poll/3`).
 
   ## `[:llm_call, :request, ...]`
 
@@ -24,8 +24,8 @@ defmodule LlmCall.Telemetry do
     * `:stop` — measurements `%{duration: :native}` plus the `LlmCall.Usage` token
       counts the provider reported. A count that is `nil` is **omitted**, never
       zero: "not reported" and "reported zero" are different facts. Metadata adds
-      `outcome: :ok` and `stop_reason`, or `outcome: :error` and `error_kind`,
-      `status`, `retryable`, `retry_after_ms`.
+      `outcome: :ok` and, for a completion, `stop_reason`; or `outcome: :error` and
+      `error_kind`, `status`, `retryable`, `retry_after_ms`.
     * `:exception` — measurements `%{duration: :native}`; metadata adds `kind`,
       `reason` and `stacktrace`. Emitted instead of `:stop` when the call raises,
       and the raise still reaches the caller.
@@ -57,7 +57,7 @@ defmodule LlmCall.Telemetry do
   metadata ends up in a third-party tracing backend.
   """
 
-  alias LlmCall.{Error, Response, Usage}
+  alias LlmCall.{Embedding, Error, Response, Usage}
 
   @request [:llm_call, :request]
   @stream [:llm_call, :stream]
@@ -71,7 +71,7 @@ defmodule LlmCall.Telemetry do
     :reasoning_tokens
   ]
 
-  @type operation :: :complete | :stream | :generate | :poll
+  @type operation :: :complete | :stream | :generate | :poll | :embed
 
   @type metadata :: %{
           operation: operation(),
@@ -167,6 +167,10 @@ defmodule LlmCall.Telemetry do
 
   defp stop_metadata({:ok, %Response{usage: usage, stop_reason: stop_reason}}) do
     {usage_measurements(usage), %{outcome: :ok, stop_reason: stop_reason}}
+  end
+
+  defp stop_metadata({:ok, %Embedding.Response{usage: usage}}) do
+    {usage_measurements(usage), %{outcome: :ok}}
   end
 
   defp stop_metadata({:ok, _result}), do: {%{}, %{outcome: :ok}}
