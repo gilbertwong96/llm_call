@@ -281,6 +281,14 @@ family's behaviour, adapter macro and conformance module stay separate, because 
 differ for a reason. Design §25.3.1 now carries the checklist that difference leaves
 for family #4.
 
+The third family also left one seam recorded rather than fixed. `LlmCall.Dialect.Helpers`
+— the neutral `helpers` layer — now carries Bedrock vocabulary (`decode_bedrock_error/3`,
+`encode_model/1`), because `.reach.exs` classifies `LlmCall.Dialect.Bedrock.*` as `chat`
+and forbids `{:embedding, :chat}`. The embedding Bedrock codec correctly cannot depend on
+the chat layer, but the workaround put one provider's vocabulary in the shared layer.
+Family #4 should not inherit that silently: either the helpers stay provider-neutral, or
+the dependency policy names the provider helpers a family may share.
+
 ### 7.4 Criteria for adding a family
 
 A family enters the core only when all three hold:
