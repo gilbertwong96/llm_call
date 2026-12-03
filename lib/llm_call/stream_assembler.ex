@@ -150,7 +150,7 @@ defmodule LlmCall.StreamAssembler do
       Enum.reduce(indexes, assembler.calls, fn index, calls ->
         case Map.fetch(calls, index) do
           {:ok, %{fragments: []} = entry} ->
-            Map.put(calls, index, %{entry | fragments: [arguments], size: byte_size(arguments)})
+            Map.put(calls, index, add_fragment(entry, arguments, assembler.max_argument_bytes))
 
           _absent_or_started ->
             calls

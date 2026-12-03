@@ -17,6 +17,8 @@ defmodule LlmCall.StreamAssemblerPropertyTest do
 
   alias LlmCall.{PropertyHelpers, StreamAssembler, StreamDelta, StreamEvent, ToolCall}
 
+  @default_max 8 * 1024 * 1024
+
   defp decoder(input) do
     case :json.decode(input) do
       value when is_map(value) -> {:ok, value}
@@ -26,8 +28,10 @@ defmodule LlmCall.StreamAssemblerPropertyTest do
     _error -> {:error, "invalid json"}
   end
 
-  defp assemble(events) do
-    assembler = StreamAssembler.new(json_decoder: &decoder/1)
+  defp assemble(events), do: assemble(events, @default_max)
+
+  defp assemble(events, max) do
+    assembler = StreamAssembler.new(json_decoder: &decoder/1, max_argument_bytes: max)
 
     {calls, assembler} =
       Enum.reduce(events, {[], assembler}, fn event, {acc, assembler} ->
@@ -94,6 +98,56 @@ defmodule LlmCall.StreamAssemblerPropertyTest do
 
       assert via_stop == via_finish
     end
+  end
+
+  # The bound exists because fragments accumulate across events, out of reach of
+  # any single frame's cap. What it promises is exact: past the cap the call keeps
+  # the first `max_argument_bytes` bytes and says so, and that prefix cannot depend
+  # on where the provider split the JSON.
+  property "past the cap the kept prefix is exactly max_argument_bytes" do
+    check all(arguments <- json_object()) do
+      check all(max <- integer(1..(byte_size(arguments) + 4))) do
+        check all(cuts <- list_of(integer(0..byte_size(arguments)), max_length: 3)) do
+          events =
+            [start(0, "c1", "f")] ++
+              Enum.map(PropertyHelpers.split_at(arguments, cuts), &delta(0, &1)) ++
+              [stop(0)]
+
+          {[call], _assembler} = assemble(events, max)
+          assert_capped(call, arguments, max)
+        end
+      end
+    end
+  end
+
+  # A provider may carry the whole argument string on the stop event instead of
+  # streaming it. That path must obey the same bound: otherwise one event bypasses
+  # the cap that exists to stop a call from holding unbounded memory.
+  property "arguments carried by a stop event obey the same cap" do
+    check all(arguments <- json_object()) do
+      check all(max <- integer(1..(byte_size(arguments) + 4))) do
+        stop = %StreamEvent{
+          type: :tool_call_stop,
+          index: 0,
+          delta: %StreamDelta.ToolCall{arguments: arguments, index: 0}
+        }
+
+        {[call], _assembler} = assemble([start(0, "c1", "f"), stop], max)
+        assert_capped(call, arguments, max)
+      end
+    end
+  end
+
+  defp assert_capped(call, arguments, max) when byte_size(arguments) > max do
+    assert call.arguments == nil
+    assert call.arguments_error == {:too_large, max}
+    assert call.raw_arguments == binary_part(arguments, 0, max)
+  end
+
+  defp assert_capped(call, arguments, _max) do
+    assert call.arguments_error == nil
+    assert call.raw_arguments == arguments
+    assert is_map(call.arguments)
   end
 
   defp json_object do

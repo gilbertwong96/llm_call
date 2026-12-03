@@ -66,6 +66,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `LlmCall.StreamAssembler` applies `max_argument_bytes` to arguments carried by a
+  `:tool_call_stop` event. The bound covered fragments accumulated across events, but a
+  provider that put the whole argument string on the stop event bypassed it, so the call
+  kept a string of any size and reported no `{:too_large, bytes}`.
 - `LlmCall.Dialect.OpenAI.Responses.Connection.start_link/1` refuses a client whose
   declaration has no Responses codec, with `{:error, :responses_codec_required}` and before
   the handshake. `create_lane/4` encodes with `Responses` regardless, so such a client used
