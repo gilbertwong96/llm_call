@@ -154,13 +154,18 @@ vertex =
     LlmCall.Endpoint.Vertex.client_options(
       project: System.fetch_env!("GOOGLE_CLOUD_PROJECT"),
       location: "us-central1"
-    ) ++ [api_key: token]
+    ) ++ [api_key: "Bearer " <> access_token]
   )
 ```
 
-`client_options/1` returns the host and the rewrite together, so the location is written
-once. One rule covers all three Gemini codecs — chat, Imagen and embeddings — and Vertex
-wants an OAuth2 access token in an `authorization` header rather than an API key.
+`client_options/1` returns the host and the rewrite together, so the two cannot drift
+apart; its `base_url` overrides the declaration's, which `use LlmCall.Provider` still
+requires — name the default location there. One rule covers all three Gemini codecs —
+chat, Imagen and embeddings.
+
+Vertex authenticates with an OAuth2 access token. `auth: {:header, "authorization"}`
+puts the value in as it stands, so `api_key:` carries the whole header value, `Bearer `
+prefix included; a `{module, function}` auth is the shape for a token that expires.
 
 ## Streaming
 

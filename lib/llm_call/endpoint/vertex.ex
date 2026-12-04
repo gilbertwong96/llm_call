@@ -13,24 +13,34 @@ defmodule LlmCall.Endpoint.Vertex do
   | `global` | `aiplatform.googleapis.com` — no `global-` prefix |
   | `us`, `eu` | `aiplatform.{location}.rep.googleapis.com` |
 
-  `client_options/1` returns the two client options, so the location is written once:
+  `client_options/1` returns the host and the rewrite together, so the two cannot drift
+  apart, and its `base_url` overrides the declaration's — which `use LlmCall.Provider`
+  still requires, so a Vertex provider names its default location there:
 
-      Gemini.client(
+      defmodule MyApp.Vertex do
+        use LlmCall.Provider,
+          base_url: "https://us-central1-aiplatform.googleapis.com",
+          auth: {:header, "authorization"},
+          codecs: [chat: LlmCall.Dialect.Gemini.GenerateContent]
+      end
+
+      MyApp.Vertex.client(
         Vertex.client_options(
           project: System.fetch_env!("GOOGLE_CLOUD_PROJECT"),
           location: "us-central1"
-        ) ++ [api_key: token, auth: {:header, "authorization"}]
+        ) ++ [api_key: "Bearer " <> access_token]
       )
+
+  `auth` is a declaration key, and `{:header, name}` puts the value in as it stands, so
+  `api_key:` carries the whole header value — Vertex's OAuth2 token needs its `Bearer `
+  prefix. A `{module, function}` auth returns the header list and is the shape for a
+  token that expires.
 
   The `paths:` half is a function, which `LlmCall.Provider` only accepts through
   `client/1`: a declaration value must be a literal. It rewrites the prefix the three
   Gemini codecs share — chat's `:generateContent` and `:streamGenerateContent`, Imagen's
   `:predict` and `:batchEmbedContents` — so one rule covers all three families. Anything
   else raises rather than being sent to a host that does not serve it.
-
-  Authentication is Vertex's, not AI Studio's: an OAuth2 access token in an
-  `authorization` header. Pass one in, or a `{module, function}` that returns a current
-  one.
   """
 
   @location_pattern ~r/\A[a-z0-9][a-z0-9-]*\z/

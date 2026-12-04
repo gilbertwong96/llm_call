@@ -69,14 +69,16 @@ defmodule LlmCall.Provider do
 
       Gemini.client(
         Vertex.client_options(project: project, location: "us-central1") ++
-          [api_key: token, auth: {:header, "authorization"}]
+          [api_key: "Bearer " <> access_token]
       )
 
   `LlmCall.Endpoint.Vertex` is that preset: it returns the per-location host and the
-  rewrite together, so the location is written once, and one rule covers all three Gemini
-  codecs. A function is not a literal, so it can only arrive through `client/1`; it
-  replaces a declared map outright and runs for every request the client makes, whatever
-  codec it names.
+  rewrite together, so the two cannot drift apart, and one rule covers all three Gemini
+  codecs. `auth` stays a declaration key — Vertex's is `{:header, "authorization"}`, and
+  because that shape puts the value in as it stands, `api_key:` carries the whole header
+  value, `Bearer ` included. A function is not a literal, so it can only arrive through
+  `client/1`; it replaces a declared map outright and runs for every request the client
+  makes, whatever codec it names.
 
   Declaration values are literals: `use` receives its options before the module
   body runs, so `base_url: @url` or `base_url: Application.fetch_env!(...)` is a
@@ -575,8 +577,8 @@ defmodule LlmCall.Provider do
 
   defp validate_paths!(other) do
     raise ArgumentError,
-          "client option :paths must be a map of codec path to replacement path, " <>
-            "got: #{inspect(other)}"
+          "client option :paths takes a map of codec path to replacement path, or a " <>
+            "1-arity function of the path; got: #{inspect(other)}"
   end
 
   defp codec_path!(path) when is_binary(path) and path != "" do

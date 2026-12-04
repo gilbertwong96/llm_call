@@ -201,6 +201,12 @@ defmodule LlmCall.PathsTest do
     assert TestHTTP.requests() == []
   end
 
+  test "a paths function must take one argument" do
+    assert_raise ArgumentError, ~r/1-arity function/, fn ->
+      Declaring.client(paths: fn _path, _other -> "/x" end)
+    end
+  end
+
   test "a paths declaration cannot be a function" do
     assert_raise ArgumentError, ~r/:paths must be a literal/, fn ->
       Code.compile_string("""
