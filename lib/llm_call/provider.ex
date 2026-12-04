@@ -128,6 +128,7 @@ defmodule LlmCall.Provider do
     :base_url,
     :headers,
     :query,
+    :paths,
     :http_opts,
     :timeout,
     :json_library,
@@ -184,6 +185,7 @@ defmodule LlmCall.Provider do
       base_url: base_url,
       headers: headers(declaration, opts),
       query: Map.merge(url_query, query(opts, declaration)),
+      paths: paths(opts, declaration),
       http_opts: http_opts,
       timeout: resolve(:timeout, opts, declaration, @default_timeout) |> validate_timeout!(),
       config: config,
@@ -507,6 +509,63 @@ defmodule LlmCall.Provider do
     validate_query!(opts[:query] || declaration[:query] || %{})
   end
 
+  defp paths(opts, declaration) do
+    Map.merge(validate_paths!(declaration[:paths]), validate_paths!(opts[:paths]))
+  end
+
+  defp validate_paths!(nil), do: %{}
+
+  defp validate_paths!(%{} = paths) do
+    Map.new(paths, fn {codec_path, replacement} ->
+      {codec_path!(codec_path), replacement_path!(replacement, codec_path)}
+    end)
+  end
+
+  defp validate_paths!(other) do
+    raise ArgumentError,
+          "client option :paths must be a map of codec path to replacement path, " <>
+            "got: #{inspect(other)}"
+  end
+
+  defp codec_path!(path) when is_binary(path) and path != "" do
+    if String.starts_with?(path, "/") do
+      path
+    else
+      raise ArgumentError,
+            "client option :paths key must be a codec path starting with \"/\", " <>
+              "got: #{inspect(path)}"
+    end
+  end
+
+  defp codec_path!(path) do
+    raise ArgumentError,
+          "client option :paths key must be a non-empty codec path string, " <>
+            "got: #{inspect(path)}"
+  end
+
+  defp replacement_path!(path, codec_path) when is_binary(path) and path != "" do
+    cond do
+      not String.starts_with?(path, "/") ->
+        raise ArgumentError,
+              "client option :paths[#{inspect(codec_path)}] must start with \"/\", " <>
+                "got: #{inspect(path)}"
+
+      String.contains?(path, ["?", "#"]) ->
+        raise ArgumentError,
+              "client option :paths[#{inspect(codec_path)}] must not carry a query or " <>
+                "fragment; use :query for parameters, got: #{inspect(path)}"
+
+      true ->
+        path
+    end
+  end
+
+  defp replacement_path!(path, codec_path) do
+    raise ArgumentError,
+          "client option :paths[#{inspect(codec_path)}] must be a non-empty path " <>
+            "string, got: #{inspect(path)}"
+  end
+
   defp validate_query!(nil), do: %{}
 
   defp validate_query!(query) when is_map(query) or is_list(query) do
@@ -691,6 +750,7 @@ defmodule LlmCall.Provider do
     auth = literal!(opts, :auth, __CALLER__, :none)
     json_library = literal!(opts, :json_library, __CALLER__, nil)
     query = literal!(opts, :query, __CALLER__, nil) |> validate_query!()
+    paths = literal!(opts, :paths, __CALLER__, nil) |> validate_paths!()
 
     unless is_binary(base_url) and base_url != "" do
       raise ArgumentError,
@@ -720,6 +780,7 @@ defmodule LlmCall.Provider do
       auth: auth,
       headers: headers,
       query: query,
+      paths: paths,
       http_opts: http_opts,
       pool: pool,
       timeout: timeout,

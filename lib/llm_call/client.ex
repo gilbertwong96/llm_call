@@ -4,8 +4,8 @@ defmodule LlmCall.Client do
 
   Built by a provider module's `client/1`, which turns the declaration plus the
   call options into concrete values: endpoint, headers (including auth), query
-  parameters, transport options, timeout, and the `%LlmCall.Config{}` the codecs
-  receive.
+  parameters, path overrides, transport options, timeout, and the
+  `%LlmCall.Config{}` the codecs receive.
 
   The client holds **no selected codec**: `codecs` is the provider's map, and each
   call names one (`codec: :chat` by default for `complete/3` and `stream/3`).
@@ -33,6 +33,7 @@ defmodule LlmCall.Client do
           base_url: String.t(),
           headers: [{String.t(), String.t()}],
           query: %{optional(String.t()) => String.t() | integer() | boolean()},
+          paths: %{optional(String.t()) => String.t()},
           http_opts: keyword(),
           timeout: timeout(),
           config: Config.t(),
@@ -57,6 +58,7 @@ defmodule LlmCall.Client do
     :credentials,
     headers: [],
     query: %{},
+    paths: %{},
     http_opts: []
   ]
 
