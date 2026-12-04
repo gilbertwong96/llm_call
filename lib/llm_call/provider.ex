@@ -532,10 +532,15 @@ defmodule LlmCall.Provider do
   end
 
   defp paths(opts, declaration) do
-    Map.merge(validate_paths!(declaration[:paths]), validate_paths!(opts[:paths]))
+    declared = validate_paths!(declaration[:paths])
+    given = validate_paths!(opts[:paths])
+
+    if is_function(given, 1), do: given, else: Map.merge(declared, given)
   end
 
   defp validate_paths!(nil), do: %{}
+
+  defp validate_paths!(fun) when is_function(fun, 1), do: fun
 
   defp validate_paths!(%{} = paths) do
     Map.new(paths, fn {codec_path, replacement} ->

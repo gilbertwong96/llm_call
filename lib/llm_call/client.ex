@@ -33,7 +33,7 @@ defmodule LlmCall.Client do
           base_url: String.t(),
           headers: [{String.t(), String.t()}],
           query: %{optional(String.t()) => String.t() | integer() | boolean()},
-          paths: %{optional(String.t()) => String.t()},
+          paths: %{optional(String.t()) => String.t()} | (String.t() -> String.t()),
           http_opts: keyword(),
           timeout: timeout(),
           config: Config.t(),

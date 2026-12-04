@@ -169,4 +169,50 @@ defmodule LlmCall.PathsTest do
     assert [sent] = TestHTTP.requests()
     assert sent.path == "/v1/images/generations"
   end
+
+  test "a paths function rewrites the path the codec encoded" do
+    TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"text":"pong"})}})
+
+    client =
+      client(
+        paths: fn
+          "/fake" -> "/rewritten"
+          other -> other
+        end
+      )
+
+    assert {:ok, _response} = LlmCall.complete(client, request())
+    assert [sent] = TestHTTP.requests()
+    assert sent.path == "/rewritten"
+  end
+
+  test "a paths function replaces the declaration's map" do
+    assert is_function(Declaring.client(paths: fn _ -> "/mine" end).paths, 1)
+  end
+
+  test "a paths function that does not return a path is a validation error" do
+    TestHTTP.put_response({:ok, %{status: 200, headers: [], body: "{}"}})
+
+    for fun <- [fn _ -> :nope end, fn _ -> "no-slash" end, fn _ -> "" end] do
+      assert {:error, %LlmCall.Error{kind: :validation}} =
+               LlmCall.complete(client(paths: fun), request())
+    end
+
+    assert TestHTTP.requests() == []
+  end
+
+  test "a paths declaration cannot be a function" do
+    assert_raise ArgumentError, ~r/:paths must be a literal/, fn ->
+      Code.compile_string("""
+      defmodule LlmCall.TestCodec.FunPaths do
+        @moduledoc false
+        use LlmCall.Provider,
+          base_url: "https://x.test",
+          auth: :none,
+          paths: &String.upcase/1,
+          codecs: [chat: LlmCall.TestCodec.Fake]
+      end
+      """)
+    end
+  end
 end

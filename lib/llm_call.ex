@@ -570,7 +570,7 @@ defmodule LlmCall do
   end
 
   defp url(%Client{} = client, %EncodedRequest{} = encoded, query) do
-    path = Map.get(client.paths, encoded.path, encoded.path)
+    path = override_path(client, encoded.path)
 
     with :ok <- validate_path(path),
          {:ok, encoded_query} <- encode_query(query) do
@@ -592,11 +592,20 @@ defmodule LlmCall do
   defp resolve_credentials(function) when is_function(function, 0), do: function.()
   defp resolve_credentials(credentials), do: credentials
 
-  defp validate_path(path) when is_binary(path), do: :ok
+  defp validate_path(path) when is_binary(path) do
+    if String.starts_with?(path, "/") do
+      :ok
+    else
+      {:error, invalid("request path must start with \"/\", got: #{inspect(path)}", :validation)}
+    end
+  end
 
   defp validate_path(path) do
     {:error, invalid("request path must be a string, got: #{inspect(path)}", :validation)}
   end
+
+  defp override_path(%Client{paths: fun}, path) when is_function(fun, 1), do: fun.(path)
+  defp override_path(%Client{paths: %{} = paths}, path), do: Map.get(paths, path, path)
 
   defp headers(%Client{} = client, %EncodedRequest{} = encoded, call_headers) do
     headers = [client.headers, call_headers || [], encoded.headers]
