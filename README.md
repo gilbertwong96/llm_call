@@ -38,7 +38,7 @@ or a batch into vectors.
 ```elixir
 def deps do
   [
-    {:llm_call, "~> 0.6.0"}
+    {:llm_call, "~> 0.7.0"}
   ]
 end
 ```

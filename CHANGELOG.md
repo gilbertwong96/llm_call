@@ -6,16 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-04
+
 ### Added
 
 - A provider declaration and `client/1` accept `paths:`, a map from a codec's path to
-the path that is sent instead. A vendor whose endpoint is not
-`<base_url>/<codec path>` — GitHub Copilot's `/chat/completions`, z.ai GLM's
-`/v4/chat/completions` — is now declarable without a codec that shadows the dialect's
-body. The key is the path the codec would have sent, so a path the map does not name,
-and a request shape the map does not name (Gemini's streaming path), go out unchanged;
-the base URL's own prefix still comes first. The Responses WebSocket handshake is not
-affected.
+  the path that is sent instead, so a vendor whose endpoint is not
+  `<base_url>/<codec path>` — GitHub Copilot's `/chat/completions`, z.ai GLM's
+  `/v4/chat/completions` — is declarable without a codec that shadows the dialect's
+  body. The key is the path the codec would have sent, so a path the map does not name,
+  and a request shape the map does not name (Gemini's streaming path), go out unchanged;
+  the base URL's own prefix still comes first, and the Responses WebSocket handshake is
+  not affected.
 
 ## 0.6.0 - 2026-12-03
 

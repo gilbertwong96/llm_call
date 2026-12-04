@@ -205,13 +205,33 @@ open. The other asymmetry left standing is observability: a lane emits no
 not yet closed.
 
 The embedding family is the rest of the release: the first operation family added since
-0.1, built as the row in §7.3 describes — a small IR (`LlmCall.Embedding.Request`,
+0.1, built as the row in §8.3 describes — a small IR (`LlmCall.Embedding.Request`,
 `.Vector`, `.Response`, `.Capabilities`) with both client tiers (`embed/3` and the
 transport-free encode/decode functions) and three adapters: OpenAI `POST /v1/embeddings`,
 Gemini `batchEmbedContents`, and Bedrock's `InvokeModel`, which reuses the signer the 0.3
 auth family built.
 
-## 7. Further operation families
+## 7. Delivered in 0.7
+
+One gap in provider configuration, closed without touching a codec.
+
+- A provider declaration and `client/1` accept `paths:`, a map from the path a codec
+  would have sent to the path that is sent. GitHub Copilot's
+  `POST https://api.githubcopilot.com/chat/completions` and z.ai's
+  `POST https://api.z.ai/api/paas/v4/chat/completions` are declarable, where before the
+  only way out was a codec that shadowed the dialect and reimplemented its private body.
+- The key names what is replaced, so the override cannot reach another family on the
+  same client, and a path the map does not name goes out unchanged — Gemini's
+  per-request `:streamGenerateContent` among them. Resolution sits in one place,
+  `url/3`, where `base_url`'s own prefix is already joined in front, so a versioned base
+  composes with a replacement that starts at `/chat`.
+
+Not in it, and deliberately: naming a path a codec builds per request (an async media
+poll appends its job id), and the Responses WebSocket handshake, which builds its own
+URL. A key that matches nothing is a no-op rather than an error, because a codec's path
+only exists after `encode_request/2`.
+
+## 8. Further operation families
 
 0.1 ships two operation families — completion (`LlmCall.Codec`) and media generation
 with its long-running operations (`LlmCall.Media.Codec`) — plus the Responses
@@ -219,7 +239,7 @@ WebSocket transport. Further families follow the same rule as design §25.3.1: *
 operation is a new IR plus a codec behaviour**, and never a new field on `Request`.
 Adding one is therefore additive and does not disturb the IR contract.
 
-### 7.1 What a family costs
+### 8.1 What a family costs
 
 A codec is small; the fixed cost per family is what surrounds it, and it multiplies per
 provider:
@@ -240,7 +260,7 @@ That cost model is the reason the order below exists: breadth is the wrong thing
 first. The library's claim is a verifiable wire contract, not "every model in every
 modality"; a full-client library already occupies that ground.
 
-### 7.2 Prerequisite: parameterise the family
+### 8.2 Prerequisite: parameterise the family
 
 Completion and media are currently two hand-written pipelines: two behaviours, two
 adapter macros, two conformance skeletons, two client surfaces. Writing a third and
@@ -248,10 +268,10 @@ fourth family by hand multiplies that plumbing. Before family #3, one refactor t
 "a family" into a parameterised mechanism — codec behaviour, adapter macro, conformance
 skeleton, client entry points — with media as its first instance. That is a
 reorganisation, not a feature, and it belongs in a 0.x minor. That refactor has
-since landed, narrower than this paragraph describes; §7.3 records what actually
+since landed, narrower than this paragraph describes; §8.3 records what actually
 shipped.
 
-### 7.3 Order and verdict
+### 8.3 Order and verdict
 
 | Operation | Canonical shape | New family | Demand | Plan |
 | --- | --- | --- | --- | --- |
@@ -278,7 +298,7 @@ Embeddings, the first row, arrived in 0.6; §6 records what it contains. Rerank 
 arrive with it and remains the next family; why its Bedrock cost is the codec alone is
 the paragraph above.
 
-The §7.2 refactor landed before it, narrower than the paragraph describes:
+The §8.2 refactor landed before it, narrower than the paragraph describes:
 `complete/3`, `generate/3` and `embed/3` share one dispatch in `LlmCall`, while the
 family's behaviour, adapter macro and conformance module stay separate, because they
 differ for a reason. Design §25.3.1 now carries the checklist that difference leaves
@@ -292,7 +312,7 @@ the chat layer, but the workaround put one provider's vocabulary in the shared l
 Family #4 should not inherit that silently: either the helpers stay provider-neutral, or
 the dependency policy names the provider helpers a family may share.
 
-### 7.4 Criteria for adding a family
+### 8.4 Criteria for adding a family
 
 A family enters the core only when all three hold:
 
