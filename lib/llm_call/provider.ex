@@ -290,6 +290,19 @@ defmodule LlmCall.Provider do
       raise ArgumentError, "client options must be a keyword list"
     end
 
+    # `--` removes one occurrence per element on the right, so a repeated key survives it
+    # and would be reported as unknown; the repeat is the real problem, and the first
+    # value is the one `Keyword.get/2` returns.
+    case opts |> Keyword.keys() |> Enum.frequencies() |> Enum.filter(&(elem(&1, 1) > 1)) do
+      [] ->
+        :ok
+
+      [{key, _count} | _rest] ->
+        raise ArgumentError,
+              "#{inspect(key)} is given twice; the first one wins, so use Keyword.put/3 " <>
+                "to replace a value built elsewhere"
+    end
+
     case Keyword.keys(opts) -- @client_option_keys do
       [] -> :ok
       [unknown | _] -> raise ArgumentError, "unknown option #{inspect(unknown)}"

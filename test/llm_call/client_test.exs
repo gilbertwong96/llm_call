@@ -260,6 +260,16 @@ defmodule LlmCall.ClientTest do
     assert_raise ArgumentError, ~r/:http_opts must be/, fn -> client(http_opts: :not_a_list) end
   end
 
+  test "a client option given twice is refused rather than silently taking the first" do
+    opts =
+      Keyword.put([api_key: "k"], :base_url, "https://a.test") ++
+        [base_url: "https://b.test"]
+
+    assert_raise ArgumentError, ~r/:base_url is given twice/, fn ->
+      LlmCall.TestProvider.client(opts)
+    end
+  end
+
   test "client http_opts values are type checked" do
     for opts <- [
           [request_timeout: "x"],
