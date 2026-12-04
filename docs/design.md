@@ -1109,8 +1109,19 @@ the path the codec would have sent (`%{"/v1/chat/completions" => "/chat/completi
 The key is what makes the remap safe: it cannot reach another family on the same
 client, and it cannot reach a request shape the codec does not produce, so
 Gemini's per-request `:streamGenerateContent` path is untouched unless it is named.
-A path the codec assembles per request — an async media poll appends its job id —
-cannot be named at all, so that family's poll endpoint stays out of reach.
+A path the codec assembles per request — an async media poll appends its job id, a Vertex
+path carries the project and location — cannot be named at all, so `client/1` also takes
+a 1-arity function: it receives the path the codec encoded and returns the one to send.
+A function cannot be a declaration value, so it replaces a declared map outright.
+
+That is the layer Vertex lives in. `LlmCall.Endpoint.Vertex` returns the per-location host
+and a rewrite for the three Gemini codecs, which share one `/v1beta/models/` prefix. A
+`vertex:` option on the codec was the other candidate and is worse on both counts: a
+codec receives `%LlmCall.Config{}`, which carries `default_provider_options`, `capture_raw`
+and `json` and nothing else, so a per-client codec parameter would be a new public config
+surface with one consumer; and the three Gemini codecs each build their own model-carrying
+path, so each would have to learn Vertex separately. Keeping the remap in the transport
+layer costs one function per codec path shape and covers all three at once.
 A client-wide `path:` was rejected for exactly that reason — a client may declare
 several codecs, and one string would apply to all of them. Resolution happens in
 one place, `url/3`, which is also where `base_url`'s own prefix is joined in front,

@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `paths:` also takes a 1-arity function, on `client/1`: it receives the path the codec
+  encoded and returns the one to send. A map cannot name a path that carries a
+  per-request value, and a function is not a literal, so it replaces a declared map
+  outright and runs for every request the client makes.
+- `LlmCall.Endpoint.Vertex` points the Gemini codecs at Vertex: `base_url/1` for the
+  per-location host (including `global`, which has no `-` prefix, and the `us`/`eu`
+  multi-region hosts), `path/1` for the
+  `/v1/projects/{project}/locations/{location}/publishers/google/models/` rewrite, and
+  `client_options/1` for both at once. One rule covers all three Gemini codecs, and no
+  codec changed. `build/2` now names a client option given twice instead of reporting it
+  as unknown.
+
 ## 0.7.0 - 2026-12-04
 
 ### Added

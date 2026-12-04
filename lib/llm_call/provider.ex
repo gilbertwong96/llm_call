@@ -58,13 +58,25 @@ defmodule LlmCall.Provider do
         codecs: [chat: LlmCall.Dialect.OpenAI.Chat]
 
   The key is the path the codec would have sent, and a path the map does not name
-  goes out unchanged — so one client can serve several families, and Gemini's
-  per-request path is not disturbed. Naming a path that a codec varies by request
-  does collapse the variants, and Gemini is the only such codec. A key that matches
-  no codec path has no effect, and neither does a path the codec builds per
-  request — an async media poll appends its job id — because that string is not
-  nameable in advance. The Responses WebSocket handshake is not affected.
-  `client/1` takes the same option and wins on the same key.
+  goes out unchanged — so one client can serve several families. A key that matches no
+  codec path has no effect, and naming a path that a codec varies by request collapses
+  the variants, which is what the function form below is for. The Responses WebSocket
+  handshake is not affected. `client/1` takes the same option and wins on the same key.
+
+  A path that carries a per-request value — Vertex's project and location, an Azure
+  deployment name — cannot be named at all, so `client/1` also takes a 1-arity function.
+  It receives the path the codec encoded and returns the one to send:
+
+      Gemini.client(
+        Vertex.client_options(project: project, location: "us-central1") ++
+          [api_key: token, auth: {:header, "authorization"}]
+      )
+
+  `LlmCall.Endpoint.Vertex` is that preset: it returns the per-location host and the
+  rewrite together, so the location is written once, and one rule covers all three Gemini
+  codecs. A function is not a literal, so it can only arrive through `client/1`; it
+  replaces a declared map outright and runs for every request the client makes, whatever
+  codec it names.
 
   Declaration values are literals: `use` receives its options before the module
   body runs, so `base_url: @url` or `base_url: Application.fetch_env!(...)` is a

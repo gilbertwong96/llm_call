@@ -137,6 +137,31 @@ end
 That client sends `POST https://api.z.ai/api/paas/v4/chat/completions`: the base
 URL's own prefix stays, and only the codec's path is replaced.
 
+A path that carries a per-request value cannot be named as a key. Vertex serves the
+Gemini API under `/v1/projects/{project}/locations/{location}/publishers/google/models/`,
+so `paths:` also takes a function, on `client/1`:
+
+```elixir
+defmodule MyApp.Vertex do
+  use LlmCall.Provider,
+    base_url: "https://us-central1-aiplatform.googleapis.com",
+    auth: {:header, "authorization"},
+    codecs: [chat: LlmCall.Dialect.Gemini.GenerateContent]
+end
+
+vertex =
+  MyApp.Vertex.client(
+    LlmCall.Endpoint.Vertex.client_options(
+      project: System.fetch_env!("GOOGLE_CLOUD_PROJECT"),
+      location: "us-central1"
+    ) ++ [api_key: token]
+  )
+```
+
+`client_options/1` returns the host and the rewrite together, so the location is written
+once. One rule covers all three Gemini codecs — chat, Imagen and embeddings — and Vertex
+wants an OAuth2 access token in an `authorization` header rather than an API key.
+
 ## Streaming
 
 ```elixir
