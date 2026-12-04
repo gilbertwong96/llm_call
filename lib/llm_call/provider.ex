@@ -61,7 +61,9 @@ defmodule LlmCall.Provider do
   goes out unchanged — so one client can serve several families, and Gemini's
   per-request path is not disturbed. Naming a path that a codec varies by request
   does collapse the variants, and Gemini is the only such codec. A key that matches
-  no codec path has no effect. The Responses WebSocket handshake is not affected.
+  no codec path has no effect, and neither does a path the codec builds per
+  request — an async media poll appends its job id — because that string is not
+  nameable in advance. The Responses WebSocket handshake is not affected.
   `client/1` takes the same option and wins on the same key.
 
   Declaration values are literals: `use` receives its options before the module

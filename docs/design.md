@@ -1109,6 +1109,8 @@ the path the codec would have sent (`%{"/v1/chat/completions" => "/chat/completi
 The key is what makes the remap safe: it cannot reach another family on the same
 client, and it cannot reach a request shape the codec does not produce, so
 Gemini's per-request `:streamGenerateContent` path is untouched unless it is named.
+A path the codec assembles per request — an async media poll appends its job id —
+cannot be named at all, so that family's poll endpoint stays out of reach.
 A client-wide `path:` was rejected for exactly that reason — a client may declare
 several codecs, and one string would apply to all of them. Resolution happens in
 one place, `url/3`, which is also where `base_url`'s own prefix is joined in front,
