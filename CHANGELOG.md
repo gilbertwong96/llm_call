@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-04
+
 ### Added
 
 - `paths:` also takes a 1-arity function, on `client/1`: it receives the path the codec

@@ -205,7 +205,7 @@ open. The other asymmetry left standing is observability: a lane emits no
 not yet closed.
 
 The embedding family is the rest of the release: the first operation family added since
-0.1, built as the row in §8.3 describes — a small IR (`LlmCall.Embedding.Request`,
+0.1, built as the row in §9.3 describes — a small IR (`LlmCall.Embedding.Request`,
 `.Vector`, `.Response`, `.Capabilities`) with both client tiers (`embed/3` and the
 transport-free encode/decode functions) and three adapters: OpenAI `POST /v1/embeddings`,
 Gemini `batchEmbedContents`, and Bedrock's `InvokeModel`, which reuses the signer the 0.3
@@ -231,7 +231,28 @@ poll appends its job id), and the Responses WebSocket handshake, which builds it
 URL. A key that matches nothing is a no-op rather than an error, because a codec's path
 only exists after `encode_request/2`.
 
-## 8. Further operation families
+## 8. Delivered in 0.8
+
+The Gemini codecs reach Vertex, and a path that carries a per-request value became
+expressible without a codec option.
+
+- `paths:` takes a 1-arity function on `client/1`, receiving the path the codec encoded.
+  The map shipped in 0.7.0 could only name a fixed path; Vertex's carries the project and
+  the location, so there was no key to write. A function is not a literal, so it replaces
+  a declared map outright, and it runs for every request the client makes.
+- `LlmCall.Endpoint.Vertex` is the preset: `base_url/1` for the per-location host —
+  `global` has no `-` prefix, and `us`/`eu` answer on `.rep.googleapis.com` — `path/1` for
+  the `/v1/projects/{p}/locations/{l}/publishers/google/models/` rewrite, and
+  `client_options/1` for both. One prefix covers chat, Imagen's `:predict` and
+  `:batchEmbedContents`, so no codec changed and the conformance assertions still hold.
+
+Not in it, and deliberately: a `vertex:` option on the codec. A codec receives
+`%LlmCall.Config{}`, which carries no per-client codec parameter, so the option would have
+opened a public config surface with one consumer and taught three codecs the same
+deployment. The gap it leaves is Vertex's tuned-model endpoint
+(`projects/{p}/locations/{l}/endpoints/{id}`), which `path/1` can gain when someone asks.
+
+## 9. Further operation families
 
 0.1 ships two operation families — completion (`LlmCall.Codec`) and media generation
 with its long-running operations (`LlmCall.Media.Codec`) — plus the Responses
@@ -239,7 +260,7 @@ WebSocket transport. Further families follow the same rule as design §25.3.1: *
 operation is a new IR plus a codec behaviour**, and never a new field on `Request`.
 Adding one is therefore additive and does not disturb the IR contract.
 
-### 8.1 What a family costs
+### 9.1 What a family costs
 
 A codec is small; the fixed cost per family is what surrounds it, and it multiplies per
 provider:
@@ -260,7 +281,7 @@ That cost model is the reason the order below exists: breadth is the wrong thing
 first. The library's claim is a verifiable wire contract, not "every model in every
 modality"; a full-client library already occupies that ground.
 
-### 8.2 Prerequisite: parameterise the family
+### 9.2 Prerequisite: parameterise the family
 
 Completion and media are currently two hand-written pipelines: two behaviours, two
 adapter macros, two conformance skeletons, two client surfaces. Writing a third and
@@ -268,10 +289,10 @@ fourth family by hand multiplies that plumbing. Before family #3, one refactor t
 "a family" into a parameterised mechanism — codec behaviour, adapter macro, conformance
 skeleton, client entry points — with media as its first instance. That is a
 reorganisation, not a feature, and it belongs in a 0.x minor. That refactor has
-since landed, narrower than this paragraph describes; §8.3 records what actually
+since landed, narrower than this paragraph describes; §9.3 records what actually
 shipped.
 
-### 8.3 Order and verdict
+### 9.3 Order and verdict
 
 | Operation | Canonical shape | New family | Demand | Plan |
 | --- | --- | --- | --- | --- |
@@ -298,7 +319,7 @@ Embeddings, the first row, arrived in 0.6; §6 records what it contains. Rerank 
 arrive with it and remains the next family; why its Bedrock cost is the codec alone is
 the paragraph above.
 
-The §8.2 refactor landed before it, narrower than the paragraph describes:
+The §9.2 refactor landed before it, narrower than the paragraph describes:
 `complete/3`, `generate/3` and `embed/3` share one dispatch in `LlmCall`, while the
 family's behaviour, adapter macro and conformance module stay separate, because they
 differ for a reason. Design §25.3.1 now carries the checklist that difference leaves
@@ -312,7 +333,7 @@ the chat layer, but the workaround put one provider's vocabulary in the shared l
 Family #4 should not inherit that silently: either the helpers stay provider-neutral, or
 the dependency policy names the provider helpers a family may share.
 
-### 8.4 Criteria for adding a family
+### 9.4 Criteria for adding a family
 
 A family enters the core only when all three hold:
 
