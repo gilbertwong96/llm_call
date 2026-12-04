@@ -167,25 +167,37 @@ defmodule LlmCall.StreamTransportTest do
     assert TestWSServer.frames() == []
   end
 
-  test "on_event: nil and headers: nil are how a caller spells \"none\" and are accepted" do
-    # The SSE path accepts all three shapes, so a host that keeps one option list must not
-    # be refused by the transport switch for repeating them.
-    connection = connect()
-
+  # The SSE path accepts all three shapes, so a host that keeps one option list must not be
+  # refused by the transport switch for repeating them. One call per test: `TestWSServer`
+  # serves a single connection at a time, and a connection that does not echo `stream_id`
+  # accepts a second lane only while it has observed no events — so a second `stream/3` on
+  # one connection would pass or fail on whether a frame had arrived yet.
+  test "on_event: nil is how a caller spells \"none\" and is accepted" do
     assert {:ok, _stream} =
              LlmCall.stream(
                client(),
                request(),
-               transport: {:websocket, connection},
-               on_event: nil,
+               transport: {:websocket, connect()},
+               on_event: nil
+             )
+  end
+
+  test "headers: nil is accepted" do
+    assert {:ok, _stream} =
+             LlmCall.stream(
+               client(),
+               request(),
+               transport: {:websocket, connect()},
                headers: nil
              )
+  end
 
+  test "headers: [] is accepted" do
     assert {:ok, _stream} =
              LlmCall.stream(
                client(),
                request(),
-               transport: {:websocket, connection},
+               transport: {:websocket, connect()},
                headers: []
              )
   end
