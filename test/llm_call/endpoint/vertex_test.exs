@@ -10,6 +10,16 @@ defmodule LlmCall.Endpoint.VertexTest do
   alias LlmCall.Media.Request, as: MediaRequest
   alias LlmCall.TestHTTPServer, as: TestHTTP
 
+  defmodule GeminiProvider do
+    @moduledoc false
+
+    use LlmCall.Provider,
+      base_url: "https://api.example.test",
+      auth: :none,
+      codecs: [chat: LlmCall.Dialect.Gemini.GenerateContent],
+      http_opts: [name: LlmCall.TestProvider.Finch]
+  end
+
   defp location_url(location), do: Vertex.base_url(location)
 
   test "the host carries the location" do
@@ -44,11 +54,10 @@ defmodule LlmCall.Endpoint.VertexTest do
     rewrite = Vertex.path(project: "p", location: "us-central1")
     config = %Config{}
 
-    chat =
-      struct(%Request{
-        model: "gemini-3-pro",
-        messages: [%Message{role: :user, content: [%Content.Text{text: "hi"}]}]
-      })
+    chat = %Request{
+      model: "gemini-3-pro",
+      messages: [%Message{role: :user, content: [%Content.Text{text: "hi"}]}]
+    }
 
     assert {:ok, encoded} = GenerateContent.encode_request(chat, config)
 
@@ -97,16 +106,6 @@ defmodule LlmCall.Endpoint.VertexTest do
     TestHTTP.start()
     on_exit(&TestHTTP.stop/0)
     TestHTTP.put_events([{:status, 200}, {:data, "data: {}\n\n"}, {:data, "data: [DONE]\n\n"}])
-
-    defmodule GeminiProvider do
-      @moduledoc false
-
-      use LlmCall.Provider,
-        base_url: "https://api.example.test",
-        auth: :none,
-        codecs: [chat: LlmCall.Dialect.Gemini.GenerateContent],
-        http_opts: [name: LlmCall.TestProvider.Finch]
-    end
 
     client =
       GeminiProvider.client(

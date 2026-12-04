@@ -17,8 +17,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   multi-region hosts), `path/1` for the
   `/v1/projects/{project}/locations/{location}/publishers/google/models/` rewrite, and
   `client_options/1` for both at once. One rule covers all three Gemini codecs, and no
-  codec changed. `build/2` now names a client option given twice instead of reporting it
-  as unknown.
+  codec changed.
+
+### Fixed
+
+- `client/1` names a client option given twice instead of reporting it as unknown: a
+  keyword list built by `++` and then overridden kept both, and `Keyword.keys/1 --`
+  removes one occurrence, so the second read as an unknown key.
 
 ## 0.7.0 - 2026-12-04
 
