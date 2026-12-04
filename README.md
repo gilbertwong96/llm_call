@@ -119,6 +119,24 @@ minimax =
 The declaration only takes literals, so a value read at runtime belongs on
 `client/1`.
 
+`paths:` replaces a codec's wire path, for a vendor whose endpoint is not
+`<base_url>/<codec path>`. The key is the path the codec would have sent, so a
+path the map does not name goes out unchanged and one client can serve several
+families:
+
+```elixir
+defmodule MyApp.ZAI do
+  use LlmCall.Provider,
+    base_url: "https://api.z.ai/api/paas/v4",
+    auth: :bearer,
+    paths: %{"/v1/chat/completions" => "/chat/completions"},
+    codecs: [chat: LlmCall.Dialect.OpenAI.Chat]
+end
+```
+
+That client sends `POST https://api.z.ai/api/paas/v4/chat/completions`: the base
+URL's own prefix stays, and only the codec's path is replaced.
+
 ## Streaming
 
 ```elixir

@@ -1102,6 +1102,19 @@ Adapters should not hand-roll the shared rules: `LlmCall.Dialect.Helpers` is
 the adapter-authoring surface, and reimplementing it produces adapters the
 conformance suite cannot check consistently.
 
+A codec's `@path` is a protocol fact and stays fixed. Where a vendor's endpoint is
+not `<base_url>/<codec path>` — GitHub Copilot's `/chat/completions`, z.ai's
+`/v4/chat/completions` — the **provider** remaps it with `paths:`, a map keyed by
+the path the codec would have sent (`%{"/v1/chat/completions" => "/chat/completions"}`).
+The key is what makes the remap safe: it cannot reach another family on the same
+client, and it cannot reach a request shape the codec does not produce, so
+Gemini's per-request `:streamGenerateContent` path is untouched unless it is named.
+A client-wide `path:` was rejected for exactly that reason — a client may declare
+several codecs, and one string would apply to all of them. Resolution happens in
+one place, `url/3`, which is also where `base_url`'s own prefix is joined in front,
+so a versioned base still composes. No codec changes, and no codec's `body/2` has to
+become public.
+
 It should not require a change to canonical `Request`, `Message`, `Response`,
 or `Tool` structs for already-representable concepts.
 

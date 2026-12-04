@@ -20,9 +20,11 @@ defmodule LlmCall.Provider do
   list. `auth` describes the *shape* of authentication, never the key; the key is
   always passed in.
 
-  `base_url` is the origin: every codec path starts with its own version segment
-  (`/v1/chat/completions`, `/v1beta/models/...`), so a provider whose base URL
-  already ends in `/v1` would produce `/v1/v1/...`.
+  `base_url` is the endpoint. A vendor prefix in it (`https://api.z.ai/api/paas/v4`)
+  is kept and joined in front of the codec path, so a base URL that already ends in
+  `/v1` produces `/v1/v1/...` — the codec's own version segment is still there. When
+  the endpoint is not `<base_url>/<codec path>`, `paths` replaces the codec path
+  outright.
 
   `query` adds parameters to every request URL, which is how a vendor that keys
   on a URL parameter is configured — MiniMax's `GroupId`, Azure OpenAI's
@@ -43,6 +45,24 @@ defmodule LlmCall.Provider do
   `client/1` instead (`MyProvider.client(api_key: key, query: %{"GroupId" => id})`).
   A codec's own parameter wins over the client's on the same key, because it is a
   protocol fact (Gemini's `alt=sse`); everything else is merged in.
+
+  `paths` replaces a codec's wire path, for a vendor whose endpoint is not
+  `<base_url>/<codec path>` — GitHub Copilot serves
+  `POST https://api.githubcopilot.com/chat/completions`, z.ai serves
+  `POST https://api.z.ai/api/paas/v4/chat/completions`:
+
+      use LlmCall.Provider,
+        base_url: "https://api.githubcopilot.com",
+        auth: :bearer,
+        paths: %{"/v1/chat/completions" => "/chat/completions"},
+        codecs: [chat: LlmCall.Dialect.OpenAI.Chat]
+
+  The key is the path the codec would have sent, and a path the map does not name
+  goes out unchanged — so one client can serve several families, and Gemini's
+  per-request path is not disturbed. Naming a path that a codec varies by request
+  does collapse the variants, and Gemini is the only such codec. A key that matches
+  no codec path has no effect. The Responses WebSocket handshake is not affected.
+  `client/1` takes the same option and wins on the same key.
 
   Declaration values are literals: `use` receives its options before the module
   body runs, so `base_url: @url` or `base_url: Application.fetch_env!(...)` is a
@@ -142,7 +162,7 @@ defmodule LlmCall.Provider do
   @doc """
   Builds a `%LlmCall.Client{}` from a provider module's declaration and options.
 
-  Options: `api_key:`, `base_url:`, `headers:`, `query:`, `http_opts:`,
+  Options: `api_key:`, `base_url:`, `headers:`, `query:`, `paths:`, `http_opts:`,
   `timeout:`, `json_library:`, `config:`, and — for a `{:sigv4, _}` provider —
   `credentials:` and `region:`.
 
