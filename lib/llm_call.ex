@@ -570,9 +570,11 @@ defmodule LlmCall do
   end
 
   defp url(%Client{} = client, %EncodedRequest{} = encoded, query) do
-    with :ok <- validate_path(encoded.path),
+    path = Map.get(client.paths, encoded.path, encoded.path)
+
+    with :ok <- validate_path(path),
          {:ok, encoded_query} <- encode_query(query) do
-      {:ok, HTTP.build_url(client.base_url, encoded.path, encoded_query)}
+      {:ok, HTTP.build_url(client.base_url, path, encoded_query)}
     end
   end
 

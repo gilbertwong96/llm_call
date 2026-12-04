@@ -1,7 +1,8 @@
 defmodule LlmCall.PathsTest do
   use ExUnit.Case, async: false
 
-  alias LlmCall.Client
+  alias LlmCall.{Client, Content, EncodedRequest, Message, Request}
+  alias LlmCall.TestHTTPServer, as: TestHTTP
 
   defmodule Declaring do
     @moduledoc false
@@ -12,6 +13,45 @@ defmodule LlmCall.PathsTest do
       paths: %{"/fake" => "/declared"},
       codecs: [chat: LlmCall.TestCodec.Fake],
       http_opts: [name: LlmCall.TestProvider.Finch]
+  end
+
+  defmodule TwoFamilies do
+    @moduledoc false
+
+    use LlmCall.Provider,
+      base_url: "https://api.example.test",
+      auth: :none,
+      codecs: [chat: LlmCall.TestCodec.Fake, images: LlmCall.Media.Dialect.OpenAI.Images],
+      http_opts: [name: LlmCall.TestProvider.Finch]
+  end
+
+  defmodule Gemini do
+    @moduledoc false
+
+    use LlmCall.Provider,
+      base_url: "https://api.example.test",
+      auth: :none,
+      codecs: [chat: LlmCall.Dialect.Gemini.GenerateContent],
+      http_opts: [name: LlmCall.TestProvider.Finch]
+  end
+
+  setup do
+    TestHTTP.start()
+    on_exit(&TestHTTP.stop/0)
+    :ok
+  end
+
+  defp client(opts) do
+    Declaring.client(
+      Keyword.merge(
+        [base_url: TestHTTP.url(), http_opts: [name: LlmCall.TestProvider.Finch]],
+        opts
+      )
+    )
+  end
+
+  defp request do
+    %Request{model: "m", messages: [%Message{role: :user, content: [%Content.Text{text: "x"}]}]}
   end
 
   test "a declared paths map reaches the client" do
@@ -56,5 +96,77 @@ defmodule LlmCall.PathsTest do
       end
       """)
     end
+  end
+
+  test "a listed path replaces the codec path" do
+    TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"text":"pong"})}})
+
+    assert {:ok, _response} =
+             LlmCall.complete(client(paths: %{"/fake" => "/chat/completions"}), request())
+
+    assert [sent] = TestHTTP.requests()
+    assert sent.path == "/chat/completions"
+  end
+
+  test "the base URL prefix still comes first" do
+    TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"text":"pong"})}})
+
+    client =
+      client(
+        base_url: TestHTTP.url() <> "/api/paas/v4",
+        paths: %{"/fake" => "/chat/completions"}
+      )
+
+    assert {:ok, _response} = LlmCall.complete(client, request())
+    assert [sent] = TestHTTP.requests()
+    assert sent.path == "/api/paas/v4/chat/completions"
+  end
+
+  test "a path the client does not list is unchanged" do
+    TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"text":"pong"})}})
+
+    client =
+      LlmCall.TestProvider.client(
+        api_key: "k",
+        base_url: TestHTTP.url(),
+        http_opts: [name: LlmCall.TestProvider.Finch],
+        paths: %{"/other" => "/x"}
+      )
+
+    assert {:ok, _response} = LlmCall.complete(client, request())
+    assert [sent] = TestHTTP.requests()
+    assert sent.path == "/fake"
+  end
+
+  test "a codec path the client names does not swallow the variant it does not" do
+    TestHTTP.put_events([{:status, 200}, {:data, "data: {}\n\n"}, {:data, "data: [DONE]\n\n"}])
+
+    client =
+      Gemini.client(
+        base_url: TestHTTP.url(),
+        paths: %{"/v1beta/models/m:generateContent" => "/v4/generate"}
+      )
+
+    assert {:ok, stream} = LlmCall.stream(client, request())
+    _ = Enum.to_list(stream)
+
+    assert [sent] = TestHTTP.requests()
+    assert sent.path == "/v1beta/models/m:streamGenerateContent?alt=sse"
+  end
+
+  test "an override for one family does not touch another" do
+    TestHTTP.put_response({:ok, %{status: 200, headers: [], body: ~s({"data":[]})}})
+
+    client =
+      TwoFamilies.client(
+        base_url: TestHTTP.url(),
+        paths: %{"/fake" => "/chat/completions"}
+      )
+
+    encoded = %EncodedRequest{method: :post, path: "/v1/images/generations", body: %{}}
+
+    assert {:ok, _response} = LlmCall.execute(client, encoded)
+    assert [sent] = TestHTTP.requests()
+    assert sent.path == "/v1/images/generations"
   end
 end
