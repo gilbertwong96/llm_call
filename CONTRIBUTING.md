@@ -151,15 +151,35 @@ shared rule belongs in `LlmCall.Dialect.Helpers`.
 
 ## Publishing
 
-Before the first `mix hex.publish`:
+A release is cut from `main` while `mix ci` is green. The order matters: Hex freezes a
+version's tarball and its documentation, so everything below has to be true before the
+publish, not after it.
 
-1. Confirm `@source_url` in `mix.exs`. It is an assumption until the repository
-   exists, and Hex freezes the links and source URL for a published version.
-2. `mix ci` is green on Elixir 1.20.5 / OTP 29.1, and `mix ci.compat` on Elixir 1.18.6
-   / OTP 27.3. The library compiles down to OTP 27.1 (`tool_call` needs
-   `json:format/1`), but 27.1 through 27.2.1 cannot install dependencies in CI (27.2.2 fixed
-   that), so the floor is stated in `README.md` and exercised from 27.3.
-3. `mix hex.build` shows the expected package name, license, and file list.
+1. **Version.** `@version` in `mix.exs`, the `{:llm_call, "~> x.y.z"}` pin in
+   `README.md`, and the CHANGELOG heading all name the same version.
+2. **CHANGELOG.** Move everything under `## Unreleased` into a dated
+   `## x.y.z - YYYY-MM-DD` section, merging its headings into the ones already there
+   (`Breaking changes`, `Added`, `Changed`, `Fixed`, in the order the file uses) rather
+   than repeating a heading. Leave `## Unreleased` empty at the top for the next cycle.
+   A published version whose own changelog calls its headline feature unreleased cannot
+   be corrected afterwards, because Hex refuses to overwrite a version.
+3. **Roadmap.** `docs/roadmap.md` ships in the package and on hexdocs, so a delivered
+   feature must read as delivered, in the tense of the version that carries it.
+4. **Gate.** `mix ci` on the newest supported Elixir and `mix ci.compat` on the oldest
+   (see the toolchain note above), plus `mix docs --warnings-as-errors` and
+   `mix hex.build`. Inspect what ships: `tar -xzf llm_call-x.y.z.tar` then
+   `tar -tzf contents.tar.gz`, looking for the new modules and for internal notes that
+   should not have travelled.
+5. **Tag.** `git tag -a vx.y.z -m "vx.y.z"` on the published commit, then
+   `git push origin vx.y.z`. A version with no tag has no recorded commit, and the next
+   release cannot tell what shipped.
+6. **Publish.** `mix hex.publish`, which asks for 2FA.
+
+Before the **first** publish only, confirm `@source_url` in `mix.exs`: it is an
+assumption until the repository exists, and Hex freezes the links and source URL.
+
+The zero clone budget in `mix.exs` applies to published versions too: a new clone
+fails the gate, so shared logic belongs in `LlmCall.Dialect.Helpers`.
 
 The zero clone budget in `mix.exs` applies to published versions too: a new clone
 fails the gate, so shared logic belongs in `LlmCall.Dialect.Helpers`.
