@@ -396,6 +396,7 @@ defmodule LlmCall.CodecConformanceTest do
       tool_call: :ok,
       thinking: :ok,
       thinking_without_signature: :ok,
+      thinking_without_id: :ok,
       raw: :rejected
     ]
   end
@@ -404,18 +405,33 @@ defmodule LlmCall.CodecConformanceTest do
     [
       text: :ok,
       tool_call: :ok,
-      thinking: :rejected,
-      thinking_without_signature: :rejected,
+      thinking: :ok,
+      thinking_without_signature: :ok,
+      thinking_without_id: :rejected,
       raw: :rejected
     ]
   end
 
   defp replay_expectations(LlmCall.Dialect.Anthropic.Messages) do
-    [text: :ok, tool_call: :ok, thinking: :ok, thinking_without_signature: :rejected, raw: :ok]
+    [
+      text: :ok,
+      tool_call: :ok,
+      thinking: :ok,
+      thinking_without_signature: :rejected,
+      thinking_without_id: :ok,
+      raw: :ok
+    ]
   end
 
   defp replay_expectations(LlmCall.Dialect.Gemini.GenerateContent) do
-    [text: :ok, tool_call: :ok, thinking: :ok, thinking_without_signature: :ok, raw: :ok]
+    [
+      text: :ok,
+      tool_call: :ok,
+      thinking: :ok,
+      thinking_without_signature: :ok,
+      thinking_without_id: :ok,
+      raw: :ok
+    ]
   end
 
   test "a codec that is not loaded fails with a clear assertion" do

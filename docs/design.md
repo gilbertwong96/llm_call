@@ -551,16 +551,21 @@ contract. The answers differ because the request shapes do:
 | --- | --- | --- | --- | --- |
 | `Content.Text` | yes | yes | yes | yes |
 | `ToolCall` | yes | yes | yes | yes |
-| `Content.Thinking` with `signature` | rejected | rejected | yes | yes |
-| `Content.Thinking` without `signature` | rejected | rejected | rejected | yes |
+| `Content.Thinking` with `signature` and `id` | yes | yes | yes | yes |
+| `Content.Thinking` without `signature` | yes | yes | rejected | yes |
+| `Content.Thinking` without `id` | yes | rejected | yes | yes |
 | `Content.Raw` | rejected | rejected | yes | yes |
 
 "Rejected" is a `:validation` error that names the part, never a silent drop.
 OpenAI's request bodies are closed sets, so no provider-specific block can go back
-in, and its reasoning output is not replayable either — Responses continues the
-conversation with `previous_response_id` instead. Anthropic rejects an unsigned
-thinking block because its API does. Gemini accepts an unsigned one because its
-API only requires a signature where a tool call follows the thought.
+in. A thinking block goes back where the wire has a field for it: Chat writes the
+message's thinking texts into one `reasoning_content` string and needs neither
+`signature` nor `id`; Responses rebuilds the typed `reasoning` item, so it needs
+the `id` its API requires, sends `encrypted_content` when `signature` is set, and
+rebuilds `summary` from the part's text as a single entry — a response whose
+summary had several comes back as one. Anthropic rejects an unsigned thinking
+block because its API does. Gemini accepts an unsigned one because its API only
+requires a signature where a tool call follows the thought.
 
 `Content.Raw` is rendered back as its `data` alone: a block decoded from a provider
 already contains the discriminator, so `type` stays a caller-side label. A block

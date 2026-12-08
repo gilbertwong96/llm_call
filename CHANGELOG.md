@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `%LlmCall.Content.Thinking{}` gains `id`, the provider's identifier for the block —
+  set by the Responses wire (`rs_…`) and `nil` for Anthropic and Gemini.
+- An assistant thinking part now encodes on the OpenAI Chat wire as `reasoning_content`
+  (the message's thinking texts joined with a newline) and on the Responses wire as the
+  typed `reasoning` item, which needs its `id`. A message whose only part is a thinking
+  block keeps `content: nil`.
+
+### Changed
+
+- The Chat wire no longer rejects `%Content.Thinking{}` in a request. A caller that
+  relied on that `:validation` error to detect a stray thinking part now gets a body
+  instead.
+
 ## 0.8.0 - 2026-12-04
 
 ### Added

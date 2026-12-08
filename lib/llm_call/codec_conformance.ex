@@ -290,11 +290,18 @@ defmodule LlmCall.Codec.Conformance do
   end
 
   defp replay_assistant_message(:thinking, _label) do
-    %Message{role: :assistant, content: [%Content.Thinking{text: "step", signature: "sig"}]}
+    %Message{
+      role: :assistant,
+      content: [%Content.Thinking{text: "step", signature: "sig", id: "rs_1"}]
+    }
   end
 
   defp replay_assistant_message(:thinking_without_signature, _label) do
-    %Message{role: :assistant, content: [%Content.Thinking{text: "step"}]}
+    %Message{role: :assistant, content: [%Content.Thinking{text: "step", id: "rs_1"}]}
+  end
+
+  defp replay_assistant_message(:thinking_without_id, _label) do
+    %Message{role: :assistant, content: [%Content.Thinking{text: "step", signature: "sig"}]}
   end
 
   defp replay_assistant_message(:tool_call, _label) do
@@ -314,7 +321,8 @@ defmodule LlmCall.Codec.Conformance do
   defp replay_assistant_message(other, label) do
     flunk(
       "#{label} has no replay fixture for #{inspect(other)}; " <>
-        "expected one of :text, :thinking, :thinking_without_signature, :tool_call, :raw"
+        "expected one of :text, :thinking, :thinking_without_signature, " <>
+        ":thinking_without_id, :tool_call, :raw"
     )
   end
 

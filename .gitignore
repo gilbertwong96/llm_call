@@ -32,6 +32,7 @@ erl_crash.dump
 /.superpowers/
 
 .DS_Store
+.pi/
 
 # Process notes (specs and plans) stay local; they are not part of the library.
 /docs/superpowers/
