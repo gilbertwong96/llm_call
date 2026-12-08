@@ -443,9 +443,10 @@ defmodule LlmCall.Dialect.Helpers do
     validate_text(text, "text content", codec)
   end
 
-  defp validate_part_values(%Content.Thinking{text: text, signature: signature}, codec) do
-    with :ok <- validate_text(text, "thinking", codec) do
-      validate_optional_string(signature, "thinking signature", codec)
+  defp validate_part_values(%Content.Thinking{text: text, signature: signature, id: id}, codec) do
+    with :ok <- validate_text(text, "thinking", codec),
+         :ok <- validate_optional_string(signature, "thinking signature", codec) do
+      validate_optional_string(id, "thinking id", codec)
     end
   end
 

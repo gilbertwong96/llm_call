@@ -40,13 +40,18 @@ defmodule LlmCall.Content.Thinking do
   token the API validates, not something to build or edit: put the decoded struct
   back into an assistant message as it is.
 
+  `id` is the provider's identifier for the block. OpenAI's Responses wire issues one
+  on every reasoning item (`rs_…`) and refuses an item that comes back without it;
+  Anthropic and Gemini issue none, so it stays `nil` there. It is not a replay token
+  and nothing derives from it.
+
   A streamed block arrives as more than one event; see
   `LlmCall.StreamDelta.Thinking`.
   """
 
-  @type t :: %__MODULE__{text: String.t(), signature: String.t() | nil}
+  @type t :: %__MODULE__{text: String.t(), signature: String.t() | nil, id: String.t() | nil}
 
-  defstruct [:text, :signature]
+  defstruct [:text, :signature, :id]
 end
 
 defmodule LlmCall.Content.Raw do

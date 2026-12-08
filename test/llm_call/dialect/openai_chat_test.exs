@@ -646,6 +646,28 @@ defmodule LlmCall.Dialect.OpenAIChatTest do
     assert [%Content.Thinking{text: "step 1", signature: nil}] = response.content
   end
 
+  test "a thinking id must be a string" do
+    messages = [%Message{role: :assistant, content: [%Content.Thinking{text: "why", id: 123}]}]
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Chat.validate_request(text_request(messages: messages), %Config{})
+
+    assert message =~ "thinking id must be a non-empty string"
+
+    assert :ok ==
+             Chat.validate_request(
+               text_request(
+                 messages: [
+                   %Message{
+                     role: :assistant,
+                     content: [%Content.Thinking{text: "why", id: "rs_1"}]
+                   }
+                 ]
+               ),
+               %Config{}
+             )
+  end
+
   test "unencodable tool call arguments are a typed error" do
     messages = [
       %Message{
