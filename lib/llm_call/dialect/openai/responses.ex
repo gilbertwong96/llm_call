@@ -16,9 +16,13 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   `LlmCall.Dialect.OpenAI.Responses.Connection`.
 
   Reasoning items are decoded as `Content.Thinking`, with `encrypted_content`
-  kept in `signature`. Replaying a reasoning item is not supported: a canonical
-  `Content.Thinking` carries no item id, so sending it as input is a validation
-  error rather than a silently dropped item.
+  kept in `signature` and the item's `id` in `id`. A part carrying that id is
+  replayed as the typed item it came from — `{"type": "reasoning", "id": …,
+  "summary": [{"type": "summary_text", "text": …}]}` — ahead of the assistant
+  message and the function calls it preceded, so a tool loop keeps the reasoning
+  the model produced. The item needs its id; without one it is a validation error
+  rather than a silently dropped item. `summary` is rebuilt from the part's text as
+  a single entry, so a response whose summary had several comes back as one.
 
   An assistant turn goes back as an easy-input message — `{"type": "message",
   "role": "assistant", "content": [{"type": "input_text", …}]}` — because the
@@ -145,11 +149,23 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp encode_message(%Message{role: :assistant, content: content}, json) do
     calls = Enum.filter(content, &is_struct(&1, ToolCall))
     texts = Enum.filter(content, &is_struct(&1, Content.Text))
+    thinking = Enum.filter(content, &is_struct(&1, Content.Thinking))
 
     with {:ok, encoded_calls} <- Helpers.map_ok(calls, &encode_function_call(&1, json)),
          {:ok, parts} <- Helpers.map_ok(texts, &encode_assistant_part/1) do
-      {:ok, message_item("assistant", parts) ++ encoded_calls}
+      {:ok,
+       Enum.map(thinking, &encode_reasoning_item/1) ++
+         message_item("assistant", parts) ++ encoded_calls}
     end
+  end
+
+  defp encode_reasoning_item(%Content.Thinking{text: text, signature: signature, id: id}) do
+    %{
+      "type" => "reasoning",
+      "id" => id,
+      "summary" => [%{"type" => "summary_text", "text" => text}]
+    }
+    |> Helpers.maybe_put("encrypted_content", signature)
   end
 
   defp message_item(_role, []), do: []
@@ -407,8 +423,13 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp validate_part_shape(:assistant, %Content.File{}, _json),
     do: Helpers.error(@codec, "files belong to user messages")
 
-  defp validate_part_shape(:assistant, %Content.Thinking{}, _json),
-    do: Helpers.error(@codec, "reasoning items cannot be replayed in a request")
+  defp validate_part_shape(:assistant, %Content.Thinking{id: nil}, _json) do
+    Helpers.error(@codec, "reasoning items require an id to be replayed")
+  end
+
+  defp validate_part_shape(:assistant, %Content.Thinking{}, _json) do
+    :ok
+  end
 
   defp validate_part_shape(:assistant, %ToolCall{id: nil}, _json),
     do: Helpers.error(@codec, "tool call requires a call_id")
@@ -910,7 +931,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
         {:ok, [%Content.Raw{type: "reasoning", data: item}]}
 
       text ->
-        {:ok, [%Content.Thinking{text: text, signature: item["encrypted_content"]}]}
+        {:ok,
+         [%Content.Thinking{text: text, signature: item["encrypted_content"], id: item["id"]}]}
     end
   end
 

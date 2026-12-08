@@ -321,17 +321,61 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     end
   end
 
+  test "an assistant thinking block replays as the reasoning item it came from" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [
+          %Content.Thinking{text: "why", signature: "enc_1", id: "rs_1"},
+          %Content.Text{text: "answer"}
+        ]
+      }
+    ]
+
+    assert [
+             %{"role" => "user"},
+             %{
+               "type" => "reasoning",
+               "id" => "rs_1",
+               "summary" => [%{"type" => "summary_text", "text" => "why"}],
+               "encrypted_content" => "enc_1"
+             },
+             %{"type" => "message", "role" => "assistant"}
+           ] = encode(text_request(messages: messages)).body["input"]
+  end
+
+  test "a reasoning item comes before the function call it preceded" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [
+          %Content.Thinking{text: "why", id: "rs_1"},
+          %ToolCall{id: "call_1", name: "get_weather", arguments: %{"city" => "Oslo"}}
+        ]
+      }
+    ]
+
+    input = encode(text_request(messages: messages)).body["input"]
+
+    assert [%{"role" => "user"}, %{"type" => "reasoning"}, %{"type" => "function_call"}] = input
+
+    refute Map.has_key?(Enum.at(input, 1), "encrypted_content")
+  end
+
+  test "a reasoning item without an id is a validation error" do
+    messages = [
+      %Message{role: :assistant, content: [%Content.Thinking{text: "why", signature: "enc_1"}]}
+    ]
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(text_request(messages: messages), %Config{})
+
+    assert message =~ "reasoning items require an id to be replayed"
+  end
+
   test "unsupported canonical values are validation errors, never silent drops" do
-    thinking = %Content.Thinking{text: "why", signature: "sig"}
-
-    assert {:error, %Error{message: thinking_message}} =
-             Responses.validate_request(
-               text_request(messages: [%Message{role: :assistant, content: [thinking]}]),
-               %Config{}
-             )
-
-    assert thinking_message =~ "reasoning items cannot be replayed"
-
     assert {:error, %Error{message: raw_message}} =
              Responses.validate_request(
                text_request(
@@ -470,6 +514,7 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
              Responses.decode_response(Fx.reasoning_response(), %Config{})
 
     assert thinking.text == "Checked the weather"
+    assert thinking.id == "rs_1"
     assert thinking.signature == "enc_1"
   end
 

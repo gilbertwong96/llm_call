@@ -92,9 +92,6 @@ defmodule LlmCall.DecodePathAuditTest do
         kind: :response,
         payload: LlmCall.Fixtures.OpenAIResponses.reasoning_response(),
         ignored: [
-          # two output items, so each shared path appears once per item
-          ["output", "id"],
-          ["output", "id"],
           ["output", "role"],
           ["output", "status"],
           ["output", "summary", "type"],
