@@ -558,6 +558,94 @@ defmodule LlmCall.Dialect.OpenAIChatTest do
     assert message =~ "canonical field"
   end
 
+  test "an assistant thinking block is sent as reasoning_content" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [
+          %Content.Thinking{text: "step 1", signature: "sig"},
+          %Content.Text{text: "Answer"}
+        ]
+      }
+    ]
+
+    encoded = encode(text_request(messages: messages))
+
+    assert Enum.at(encoded.body["messages"], 1) == %{
+             "role" => "assistant",
+             "content" => [%{"type" => "text", "text" => "Answer"}],
+             "reasoning_content" => "step 1"
+           }
+  end
+
+  test "joined thinking texts keep one reasoning_content and empty ones drop out" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [
+          %Content.Thinking{text: "one"},
+          %Content.Thinking{text: ""},
+          %Content.Thinking{text: "two"},
+          %Content.Text{text: "Answer"}
+        ]
+      }
+    ]
+
+    thinking_only = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{role: :assistant, content: [%Content.Thinking{text: "one"}]}
+    ]
+
+    empty = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [%Content.Thinking{text: ""}, %Content.Text{text: "Answer"}]
+      }
+    ]
+
+    assert %{"reasoning_content" => "one\ntwo"} =
+             Enum.at(encode(text_request(messages: messages)).body["messages"], 1)
+
+    assert %{"content" => nil, "reasoning_content" => "one"} =
+             Enum.at(encode(text_request(messages: thinking_only)).body["messages"], 1)
+
+    refute Map.has_key?(
+             Enum.at(encode(text_request(messages: empty)).body["messages"], 1),
+             "reasoning_content"
+           )
+  end
+
+  test "reasoning_content round-trips through encode and decode" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{role: :assistant, content: [%Content.Thinking{text: "step 1"}]}
+    ]
+
+    text =
+      Enum.at(encode(text_request(messages: messages)).body["messages"], 1)["reasoning_content"]
+
+    {:ok, response} =
+      Chat.decode_response(
+        %{
+          "id" => "chatcmpl-1",
+          "model" => "gpt-4o",
+          "choices" => [
+            %{
+              "index" => 0,
+              "message" => %{"role" => "assistant", "reasoning_content" => text},
+              "finish_reason" => "stop"
+            }
+          ]
+        },
+        %Config{}
+      )
+
+    assert [%Content.Thinking{text: "step 1", signature: nil}] = response.content
+  end
+
   test "unencodable tool call arguments are a typed error" do
     messages = [
       %Message{

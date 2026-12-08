@@ -394,8 +394,8 @@ defmodule LlmCall.CodecConformanceTest do
     [
       text: :ok,
       tool_call: :ok,
-      thinking: :rejected,
-      thinking_without_signature: :rejected,
+      thinking: :ok,
+      thinking_without_signature: :ok,
       raw: :rejected
     ]
   end

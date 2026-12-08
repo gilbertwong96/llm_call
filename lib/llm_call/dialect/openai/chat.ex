@@ -164,7 +164,9 @@ defmodule LlmCall.Dialect.OpenAI.Chat do
         parts -> Enum.map(parts, &(encode_part(&1, json) |> elem(1)))
       end
 
-    message = %{"role" => "assistant", "content" => text_content}
+    message =
+      %{"role" => "assistant", "content" => text_content}
+      |> Helpers.maybe_put("reasoning_content", reasoning_content(content))
 
     case calls do
       [] ->
@@ -174,6 +176,15 @@ defmodule LlmCall.Dialect.OpenAI.Chat do
         with {:ok, encoded} <- Helpers.map_ok(calls, &encode_tool_call(&1, json)) do
           {:ok, [Map.put(message, "tool_calls", encoded)]}
         end
+    end
+  end
+
+  defp reasoning_content(content) do
+    texts = for %Content.Thinking{text: text} <- content, text != "", do: text
+
+    case Enum.join(texts, "\n") do
+      "" -> nil
+      text -> text
     end
   end
 
@@ -343,8 +354,10 @@ defmodule LlmCall.Dialect.OpenAI.Chat do
   defp validate_part(:assistant, %Content.Image{}, _json),
     do: Helpers.error(@codec, "images belong to user messages")
 
+  defp validate_part(:assistant, %Content.Thinking{}, _json), do: :ok
+
   defp validate_part(_role, %Content.Thinking{}, _json),
-    do: Helpers.error(@codec, "thinking content is not supported in a request")
+    do: Helpers.error(@codec, "thinking content belongs to assistant messages")
 
   defp validate_part(role, part, json) do
     with :ok <- Helpers.validate_role(role, part, @codec) do
