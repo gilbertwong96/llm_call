@@ -563,7 +563,10 @@ message's thinking texts into one `reasoning_content` string and needs neither
 `signature` nor `id`; Responses rebuilds the typed `reasoning` item, so it needs
 the `id` its API requires, sends `encrypted_content` when `signature` is set, and
 rebuilds `summary` from the part's text as a single entry — a response whose
-summary had several comes back as one. Anthropic rejects an unsigned thinking
+summary had several comes back as one. The item also needs what it preceded: an
+assistant turn whose only parts are thinking blocks is refused on Responses,
+because the wire rejects a reasoning item with no message or function call after
+it. Anthropic rejects an unsigned thinking
 block because its API does. Gemini accepts an unsigned one because its API only
 requires a signature where a tool call follows the thought.
 

@@ -292,16 +292,28 @@ defmodule LlmCall.Codec.Conformance do
   defp replay_assistant_message(:thinking, _label) do
     %Message{
       role: :assistant,
-      content: [%Content.Thinking{text: "step", signature: "sig", id: "rs_1"}]
+      content: [
+        %Content.Thinking{text: "step", signature: "sig", id: "rs_1"},
+        %Content.Text{text: "answer"}
+      ]
     }
   end
 
   defp replay_assistant_message(:thinking_without_signature, _label) do
-    %Message{role: :assistant, content: [%Content.Thinking{text: "step", id: "rs_1"}]}
+    %Message{
+      role: :assistant,
+      content: [%Content.Thinking{text: "step", id: "rs_1"}, %Content.Text{text: "answer"}]
+    }
   end
 
   defp replay_assistant_message(:thinking_without_id, _label) do
-    %Message{role: :assistant, content: [%Content.Thinking{text: "step", signature: "sig"}]}
+    %Message{
+      role: :assistant,
+      content: [
+        %Content.Thinking{text: "step", signature: "sig"},
+        %Content.Text{text: "answer"}
+      ]
+    }
   end
 
   defp replay_assistant_message(:tool_call, _label) do

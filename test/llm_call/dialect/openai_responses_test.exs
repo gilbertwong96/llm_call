@@ -375,6 +375,24 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert message =~ "reasoning items require an id to be replayed"
   end
 
+  test "a thinking-only assistant turn is refused: the item needs what it preceded" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [%Content.Thinking{text: "why", signature: "enc_1", id: "rs_1"}]
+      }
+    ]
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(text_request(messages: messages), %Config{})
+
+    assert message =~ "must be followed by"
+
+    assert {:error, %Error{kind: :validation}} =
+             Responses.encode_request(text_request(messages: messages), %Config{})
+  end
+
   test "unsupported canonical values are validation errors, never silent drops" do
     assert {:error, %Error{message: raw_message}} =
              Responses.validate_request(

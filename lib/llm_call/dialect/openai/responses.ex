@@ -21,8 +21,11 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   "summary": [{"type": "summary_text", "text": …}]}` — ahead of the assistant
   message and the function calls it preceded, so a tool loop keeps the reasoning
   the model produced. The item needs its id; without one it is a validation error
-  rather than a silently dropped item. `summary` is rebuilt from the part's text as
-  a single entry, so a response whose summary had several comes back as one.
+  rather than a silently dropped item. It also needs what it preceded: an assistant
+  turn whose only parts are thinking blocks is refused, because the wire rejects a
+  reasoning item with no message or function call after it. `summary` is rebuilt
+  from the part's text as a single entry, so a response whose summary had several
+  comes back as one.
 
   An assistant turn goes back as an easy-input message — `{"type": "message",
   "role": "assistant", "content": [{"type": "input_text", …}]}` — because the
@@ -103,7 +106,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
              &validate_tool_choice/2
            ),
          :ok <- Helpers.validate_system(request.system, @codec),
-         :ok <- validate_parts(request.messages, config.json) do
+         :ok <- validate_parts(request.messages, config.json),
+         :ok <- validate_reasoning_successors(request.messages) do
       validate_provider_options(request, config)
     end
   end
@@ -394,6 +398,24 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
       validate_part(role, part, json)
     end)
   end
+
+  defp validate_reasoning_successors(messages) do
+    if Enum.any?(messages, &dangling_reasoning?/1) do
+      Helpers.error(
+        @codec,
+        "a reasoning item must be followed by the message or tool call it preceded"
+      )
+    else
+      :ok
+    end
+  end
+
+  defp dangling_reasoning?(%Message{role: :assistant, content: content}) when is_list(content) do
+    Enum.any?(content, &is_struct(&1, Content.Thinking)) and
+      not Enum.any?(content, &(is_struct(&1, Content.Text) or is_struct(&1, ToolCall)))
+  end
+
+  defp dangling_reasoning?(%Message{}), do: false
 
   defp validate_part(role, part, json) do
     with :ok <- Helpers.validate_role(role, part, @codec) do
