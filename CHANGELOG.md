@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-08
+
 ### Added
 
 - `%LlmCall.Content.Thinking{}` gains `id`, the provider's identifier for the block —
