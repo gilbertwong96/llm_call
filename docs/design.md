@@ -552,21 +552,26 @@ contract. The answers differ because the request shapes do:
 | `Content.Text` | yes | yes | yes | yes |
 | `ToolCall` | yes | yes | yes | yes |
 | `Content.Thinking` with `signature` and `id` | yes | yes | yes | yes |
-| `Content.Thinking` without `signature` | yes | yes | rejected | yes |
-| `Content.Thinking` without `id` | yes | rejected | yes | yes |
+| `Content.Thinking` with `id`, without `signature` | yes | yes | rejected | yes |
+| `Content.Thinking` with `signature`, without `id` | yes | rejected | yes | yes |
+| `Content.Thinking` without either | yes | rejected | rejected | yes |
 | `Content.Raw` | rejected | rejected | yes | yes |
 
 "Rejected" is a `:validation` error that names the part, never a silent drop.
 OpenAI's request bodies are closed sets, so no provider-specific block can go back
 in. A thinking block goes back where the wire has a field for it: Chat writes the
 message's thinking texts into one `reasoning_content` string and needs neither
-`signature` nor `id`; Responses rebuilds the typed `reasoning` item, so it needs
-the `id` its API requires, sends `encrypted_content` when `signature` is set, and
-rebuilds `summary` from the part's text as a single entry — a response whose
-summary had several comes back as one. The item also needs what it preceded: an
-assistant turn whose only parts are thinking blocks is refused on Responses,
-because the wire rejects a reasoning item with no message or function call after
-it. Anthropic rejects an unsigned thinking
+`signature` nor `id`; Responses rebuilds the typed `reasoning` item in the order the
+parts were decoded, so it needs the `id` its API requires, sends `encrypted_content`
+when `signature` is set, and rebuilds `summary` from the part's text as a single
+entry — a response whose summary had several comes back as one. The item also needs
+something after it: an assistant turn that would end with a reasoning item is refused
+on Responses, because the wire rejects a reasoning item with no message or function
+call after it. An item whose summary text is empty decodes as
+`%Content.Raw{type: "reasoning"}` and cannot be replayed;
+`reasoning: %LlmCall.Reasoning{summary: :auto}` asks for a summary, which is what
+makes the part replayable. Each row of the table removes one field, and the last
+removes both. Anthropic rejects an unsigned thinking
 block because its API does. Gemini accepts an unsigned one because its API only
 requires a signature where a tool call follows the thought.
 

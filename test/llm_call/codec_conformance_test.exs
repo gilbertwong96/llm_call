@@ -386,6 +386,7 @@ defmodule LlmCall.CodecConformanceTest do
           :thinking,
           :thinking_without_signature,
           :thinking_without_id,
+          :thinking_without_signature_or_id,
           :tool_call,
           :raw
         ] do
@@ -417,6 +418,7 @@ defmodule LlmCall.CodecConformanceTest do
       thinking: :ok,
       thinking_without_signature: :ok,
       thinking_without_id: :ok,
+      thinking_without_signature_or_id: :ok,
       raw: :rejected
     ]
   end
@@ -428,6 +430,7 @@ defmodule LlmCall.CodecConformanceTest do
       thinking: :ok,
       thinking_without_signature: :ok,
       thinking_without_id: :rejected,
+      thinking_without_signature_or_id: :rejected,
       raw: :rejected
     ]
   end
@@ -439,6 +442,7 @@ defmodule LlmCall.CodecConformanceTest do
       thinking: :ok,
       thinking_without_signature: :rejected,
       thinking_without_id: :ok,
+      thinking_without_signature_or_id: :rejected,
       raw: :ok
     ]
   end
@@ -450,6 +454,7 @@ defmodule LlmCall.CodecConformanceTest do
       thinking: :ok,
       thinking_without_signature: :ok,
       thinking_without_id: :ok,
+      thinking_without_signature_or_id: :ok,
       raw: :ok
     ]
   end

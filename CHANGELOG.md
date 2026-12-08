@@ -9,18 +9,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `%LlmCall.Content.Thinking{}` gains `id`, the provider's identifier for the block —
-  set by the Responses wire (`rs_…`) and `nil` for Anthropic and Gemini.
+  set by the Responses wire (`rs_…`) and `nil` on the Chat, Anthropic and Gemini wires.
 - An assistant thinking part now encodes on the OpenAI Chat wire as `reasoning_content`
   (the message's thinking texts joined with a newline) and on the Responses wire as the
-  typed `reasoning` item, which needs its `id` and the message or tool call it preceded.
-  A Chat message whose only part is a thinking block keeps `content: nil`; on Responses
-  that same message is refused, because the wire rejects a reasoning item with nothing
-  after it.
+  typed `reasoning` item, in the order the parts were decoded. The item needs its `id`
+  and something after it: a turn that would end with a reasoning item is refused, because
+  the wire rejects a reasoning item with no message or function call after it. A Chat
+  message whose only part is a thinking block keeps `content: nil`.
+- A Responses reasoning item whose summary text is empty still decodes as
+  `%Content.Raw{type: "reasoning"}`, which cannot be replayed; ask for a summary with
+  `reasoning: %LlmCall.Reasoning{summary: :auto}` to get a replayable part. The refusal
+  now says so instead of reporting raw content.
 
 ### Changed
 
-- The Chat wire no longer rejects `%Content.Thinking{}` in a request. A caller that
-  relied on that `:validation` error to detect a stray thinking part now gets a body
+- The Chat wire no longer rejects `%Content.Thinking{}` in an assistant message. A caller
+  that relied on that `:validation` error to detect a stray thinking part now gets a body
   instead.
 
 ## 0.8.0 - 2026-12-04

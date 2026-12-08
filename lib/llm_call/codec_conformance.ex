@@ -224,8 +224,8 @@ defmodule LlmCall.Codec.Conformance do
   all has no rule to pin.
 
   The parts are `:text`, `:thinking`, `:thinking_without_signature`,
-  `:thinking_without_id`, `:tool_call`, and `:raw`. What each codec answers is the table
-  in `docs/design.md` §8.3.
+  `:thinking_without_id`, `:thinking_without_signature_or_id`, `:tool_call`, and
+  `:raw`. What each codec answers is the table in `docs/design.md` §8.3.
   """
   @spec assert_replays(module(), LlmCall.Request.t(), keyword()) :: :ok
   def assert_replays(codec, request, expectations) do
@@ -318,6 +318,13 @@ defmodule LlmCall.Codec.Conformance do
     }
   end
 
+  defp replay_assistant_message(:thinking_without_signature_or_id, _label) do
+    %Message{
+      role: :assistant,
+      content: [%Content.Thinking{text: "step"}, %Content.Text{text: "answer"}]
+    }
+  end
+
   defp replay_assistant_message(:tool_call, _label) do
     %Message{
       role: :assistant,
@@ -336,7 +343,7 @@ defmodule LlmCall.Codec.Conformance do
     flunk(
       "#{label} has no replay fixture for #{inspect(other)}; " <>
         "expected one of :text, :thinking, :thinking_without_signature, " <>
-        ":thinking_without_id, :tool_call, :raw"
+        ":thinking_without_id, :thinking_without_signature_or_id, :tool_call, :raw"
     )
   end
 

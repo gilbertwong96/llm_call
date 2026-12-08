@@ -18,14 +18,16 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   Reasoning items are decoded as `Content.Thinking`, with `encrypted_content`
   kept in `signature` and the item's `id` in `id`. A part carrying that id is
   replayed as the typed item it came from — `{"type": "reasoning", "id": …,
-  "summary": [{"type": "summary_text", "text": …}]}` — ahead of the assistant
-  message and the function calls it preceded, so a tool loop keeps the reasoning
-  the model produced. The item needs its id; without one it is a validation error
-  rather than a silently dropped item. It also needs what it preceded: an assistant
-  turn whose only parts are thinking blocks is refused, because the wire rejects a
-  reasoning item with no message or function call after it. `summary` is rebuilt
-  from the part's text as a single entry, so a response whose summary had several
-  comes back as one.
+  "summary": [{"type": "summary_text", "text": …}]}` — in the order the parts were
+  decoded, so a turn that reasoned before each tool call goes back the same way.
+  The item needs its id; without one it is a validation error rather than a silently
+  dropped item. It also needs something after it: an assistant turn that would end
+  with a reasoning item is refused, because the wire rejects a reasoning item with
+  no message or function call after it. `summary` is rebuilt from the part's text as
+  a single entry, so a response whose summary had several comes back as one. An item
+  whose summary text is empty decodes as `%Content.Raw{type: "reasoning"}` and cannot
+  be replayed; ask for a summary with `reasoning: %LlmCall.Reasoning{summary: :auto}`
+  to get a replayable part.
 
   An assistant turn goes back as an easy-input message — `{"type": "message",
   "role": "assistant", "content": [{"type": "input_text", …}]}` — because the
@@ -151,16 +153,35 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   end
 
   defp encode_message(%Message{role: :assistant, content: content}, json) do
-    calls = Enum.filter(content, &is_struct(&1, ToolCall))
-    texts = Enum.filter(content, &is_struct(&1, Content.Text))
-    thinking = Enum.filter(content, &is_struct(&1, Content.Thinking))
-
-    with {:ok, encoded_calls} <- Helpers.map_ok(calls, &encode_function_call(&1, json)),
-         {:ok, parts} <- Helpers.map_ok(texts, &encode_assistant_part/1) do
-      {:ok,
-       Enum.map(thinking, &encode_reasoning_item/1) ++
-         message_item("assistant", parts) ++ encoded_calls}
+    with {:ok, groups} <-
+           Helpers.map_ok(assistant_groups(content), &encode_assistant_group(&1, json)) do
+      {:ok, List.flatten(groups)}
     end
+  end
+
+  defp assistant_groups(content) do
+    Enum.chunk_by(content, fn
+      %Content.Text{} -> :text
+      _part -> :part
+    end)
+  end
+
+  defp encode_assistant_group([%Content.Text{} | _] = texts, _json) do
+    with {:ok, parts} <- Helpers.map_ok(texts, &encode_assistant_part/1) do
+      {:ok, message_item("assistant", parts)}
+    end
+  end
+
+  defp encode_assistant_group(parts, json) do
+    Helpers.map_ok(parts, &encode_assistant_item(&1, json))
+  end
+
+  defp encode_assistant_item(%Content.Thinking{} = thinking, _json) do
+    {:ok, encode_reasoning_item(thinking)}
+  end
+
+  defp encode_assistant_item(%ToolCall{} = call, json) do
+    encode_function_call(call, json)
   end
 
   defp encode_reasoning_item(%Content.Thinking{text: text, signature: signature, id: id}) do
@@ -400,22 +421,44 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   end
 
   defp validate_reasoning_successors(messages) do
-    if Enum.any?(messages, &dangling_reasoning?/1) do
-      Helpers.error(
-        @codec,
-        "a reasoning item must be followed by the message or tool call it preceded"
-      )
-    else
-      :ok
-    end
+    messages
+    |> Enum.with_index()
+    |> Enum.find_value(:ok, fn {message, index} ->
+      if dangling_reasoning?(message) do
+        Helpers.error(
+          @codec,
+          "messages[#{index}] carries a reasoning item with no message or tool call after it"
+        )
+      end
+    end)
   end
 
   defp dangling_reasoning?(%Message{role: :assistant, content: content}) when is_list(content) do
-    Enum.any?(content, &is_struct(&1, Content.Thinking)) and
-      not Enum.any?(content, &(is_struct(&1, Content.Text) or is_struct(&1, ToolCall)))
+    content |> assistant_item_kinds() |> List.last() == :reasoning
   end
 
   defp dangling_reasoning?(%Message{}), do: false
+
+  defp assistant_item_kinds(content) do
+    content
+    |> assistant_groups()
+    |> Enum.flat_map(fn
+      [%Content.Text{} | _] -> [:message]
+      parts -> Enum.map(parts, &assistant_item_kind/1)
+    end)
+  end
+
+  defp assistant_item_kind(%Content.Thinking{}) do
+    :reasoning
+  end
+
+  defp assistant_item_kind(%ToolCall{}) do
+    :function_call
+  end
+
+  defp assistant_item_kind(_part) do
+    :other
+  end
 
   defp validate_part(role, part, json) do
     with :ok <- Helpers.validate_role(role, part, @codec) do
@@ -462,8 +505,16 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp validate_part_shape(:assistant, %ToolCall{} = call, json),
     do: Helpers.validate_tool_call_arguments(call, @codec, json)
 
-  defp validate_part_shape(_role, %Content.Raw{}, _json),
-    do: Helpers.error(@codec, "raw content is not supported in a request")
+  defp validate_part_shape(_role, %Content.Raw{type: "reasoning"}, _json) do
+    Helpers.error(
+      @codec,
+      "a reasoning item with no summary text cannot be replayed; ask for one with reasoning: %LlmCall.Reasoning{summary: :auto}"
+    )
+  end
+
+  defp validate_part_shape(_role, %Content.Raw{}, _json) do
+    Helpers.error(@codec, "raw content is not supported in a request")
+  end
 
   defp validate_part_shape(_role, _part, _json),
     do: Helpers.error(@codec, "unsupported content part")

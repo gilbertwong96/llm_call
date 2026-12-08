@@ -69,8 +69,11 @@ defmodule LlmCall.StructsTest do
 
   # The union is what `Message.t` and the codec specs reference, and the compiler
   # fills a field a union leaves out with `term()`, so a struct field that never
-  # reaches the union stops being typed for every caller downstream.
-  test "the part union types every field of the content structs it names" do
+  # reaches the union stops being typed for every caller downstream. `ToolCall` and
+  # `ToolResult` are written as bare structs in the union, which leaves all ten of
+  # their fields as `term()`; they have their own `@type t` and spelling them out
+  # here is a separate change, so this check covers `LlmCall.Content.*` only.
+  test "the part union types every field of the LlmCall.Content.* structs it names" do
     {:ok, types} = Code.Typespec.fetch_types(LlmCall.Content)
 
     {:type, {:part, {:type, _, :union, branches}, _}} =

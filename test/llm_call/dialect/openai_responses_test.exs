@@ -364,6 +364,68 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     refute Map.has_key?(Enum.at(input, 1), "encrypted_content")
   end
 
+  test "two thinking blocks keep the order they were decoded in, each ahead of its tool call" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [
+          %Content.Thinking{text: "first", id: "rs_1"},
+          %ToolCall{id: "call_1", name: "get_weather", arguments: %{"city" => "Oslo"}},
+          %Content.Thinking{text: "second", id: "rs_2"},
+          %ToolCall{id: "call_2", name: "get_time", arguments: %{}}
+        ]
+      }
+    ]
+
+    assert [
+             %{"role" => "user"},
+             %{"type" => "reasoning", "id" => "rs_1"},
+             %{"type" => "function_call", "call_id" => "call_1"},
+             %{"type" => "reasoning", "id" => "rs_2"},
+             %{"type" => "function_call", "call_id" => "call_2"}
+           ] = encode(text_request(messages: messages)).body["input"]
+  end
+
+  test "a thinking block, the text and the tool call keep the order they were decoded in" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [
+          %Content.Thinking{text: "why", id: "rs_1"},
+          %Content.Text{text: "answer"},
+          %ToolCall{id: "call_1", name: "get_weather", arguments: %{"city" => "Oslo"}}
+        ]
+      }
+    ]
+
+    assert [
+             %{"role" => "user"},
+             %{"type" => "reasoning", "id" => "rs_1"},
+             %{"type" => "message", "role" => "assistant"},
+             %{"type" => "function_call", "call_id" => "call_1"}
+           ] = encode(text_request(messages: messages)).body["input"]
+  end
+
+  test "a reasoning item with nothing after it is refused even when the turn has a tool call" do
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{
+        role: :assistant,
+        content: [
+          %ToolCall{id: "call_1", name: "get_weather", arguments: %{"city" => "Oslo"}},
+          %Content.Thinking{text: "why", id: "rs_1"}
+        ]
+      }
+    ]
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(text_request(messages: messages), %Config{})
+
+    assert message =~ "messages[1] carries a reasoning item"
+  end
+
   test "a reasoning item without an id is a validation error" do
     messages = [
       %Message{role: :assistant, content: [%Content.Thinking{text: "why", signature: "enc_1"}]}
@@ -387,10 +449,52 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert {:error, %Error{kind: :validation, message: message}} =
              Responses.validate_request(text_request(messages: messages), %Config{})
 
-    assert message =~ "must be followed by"
+    assert message =~ "messages[1] carries a reasoning item with no message or tool call after it"
 
     assert {:error, %Error{kind: :validation}} =
              Responses.encode_request(text_request(messages: messages), %Config{})
+  end
+
+  test "a reasoning item with no summary text decodes as Raw and cannot be replayed" do
+    payload = %{
+      "id" => "resp_9",
+      "model" => "o4-mini",
+      "status" => "completed",
+      "output" => [
+        %{
+          "type" => "reasoning",
+          "id" => "rs_9",
+          "summary" => [],
+          "encrypted_content" => "enc_9"
+        },
+        %{
+          "type" => "message",
+          "id" => "msg_9",
+          "role" => "assistant",
+          "content" => [%{"type" => "output_text", "text" => "hi", "annotations" => []}]
+        }
+      ]
+    }
+
+    assert {:ok, %{content: [%Content.Raw{type: "reasoning", data: item}, %Content.Text{}]}} =
+             Responses.decode_response(payload, %Config{})
+
+    assert item["id"] == "rs_9"
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(
+               text_request(
+                 messages: [
+                   %Message{
+                     role: :assistant,
+                     content: [%Content.Raw{type: "reasoning", data: item}]
+                   }
+                 ]
+               ),
+               %Config{}
+             )
+
+    assert message =~ "reasoning: %LlmCall.Reasoning{summary: :auto}"
   end
 
   test "unsupported canonical values are validation errors, never silent drops" do

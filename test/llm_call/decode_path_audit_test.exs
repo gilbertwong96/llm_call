@@ -92,6 +92,9 @@ defmodule LlmCall.DecodePathAuditTest do
         kind: :response,
         payload: LlmCall.Fixtures.OpenAIResponses.reasoning_response(),
         ignored: [
+          # ["output", "id"] is mapped now: decode_reasoning_item/1 reads the reasoning
+          # item's id. delete_at/2 removes the key from every output item, so the
+          # message item's id stays unread and can no longer be allowlisted on its own.
           ["output", "role"],
           ["output", "status"],
           ["output", "summary", "type"],
