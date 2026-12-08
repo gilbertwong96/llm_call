@@ -67,6 +67,27 @@ defmodule LlmCall.StructsTest do
     assert [%ToolCall{id: "call_1"}] = LlmCall.Response.tool_calls(response)
   end
 
+  # The union is what `Message.t` and the codec specs reference, and the compiler
+  # fills a field a union leaves out with `term()`, so a struct field that never
+  # reaches the union stops being typed for every caller downstream.
+  test "the part union types every field of the content structs it names" do
+    {:ok, types} = Code.Typespec.fetch_types(LlmCall.Content)
+
+    {:type, {:part, {:type, _, :union, branches}, _}} =
+      Enum.find(types, &match?({:type, {:part, _, _}}, &1))
+
+    untyped =
+      for {:type, _, :map, fields} <- branches,
+          {:type, _, :map_field_exact, [{:atom, _, :__struct__}, {:atom, _, module}]} <- fields,
+          module |> Atom.to_string() |> String.starts_with?("Elixir.LlmCall.Content."),
+          {:type, _, :map_field_exact, [{:atom, _, key}, {:type, _, tag, _}]} <- fields,
+          key != :__struct__,
+          tag == :term,
+          do: {module, key}
+
+    assert untyped == [], "Content.part() leaves these fields as term(): #{inspect(untyped)}"
+  end
+
   test "Response.text/1 joins text parts and ignores everything else" do
     response = %Response{
       content: [

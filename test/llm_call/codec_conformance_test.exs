@@ -375,6 +375,26 @@ defmodule LlmCall.CodecConformanceTest do
     end
   end
 
+  test "assert_replays/3 documents every replay fixture" do
+    {:docs_v1, _, _, _, _, _, docs} = Code.fetch_docs(Conformance)
+
+    {{:function, :assert_replays, 3}, _, _, %{"en" => doc}, _} =
+      Enum.find(docs, &match?({{:function, :assert_replays, 3}, _, _, _, _}, &1))
+
+    for part <- [
+          :text,
+          :thinking,
+          :thinking_without_signature,
+          :thinking_without_id,
+          :tool_call,
+          :raw
+        ] do
+      assert doc =~ ":#{part}", "assert_replays/3's doc does not name #{inspect(part)}"
+    end
+
+    refute doc =~ "thinking: :rejected"
+  end
+
   test "every codec pins which decoded parts it accepts back in a request" do
     for {codec, request} <- replay_cases() do
       assert :ok = Conformance.assert_replays(codec, request, replay_expectations(codec))

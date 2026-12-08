@@ -12,8 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   set by the Responses wire (`rs_…`) and `nil` for Anthropic and Gemini.
 - An assistant thinking part now encodes on the OpenAI Chat wire as `reasoning_content`
   (the message's thinking texts joined with a newline) and on the Responses wire as the
-  typed `reasoning` item, which needs its `id`. A message whose only part is a thinking
-  block keeps `content: nil`.
+  typed `reasoning` item, which needs its `id` and the message or tool call it preceded.
+  A Chat message whose only part is a thinking block keeps `content: nil`; on Responses
+  that same message is refused, because the wire rejects a reasoning item with nothing
+  after it.
 
 ### Changed
 

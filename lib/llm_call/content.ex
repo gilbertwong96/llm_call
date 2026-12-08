@@ -108,6 +108,10 @@ defmodule LlmCall.Content do
           | %LlmCall.Content.Video{source: source(), media_type: String.t() | nil}
           | %LlmCall.ToolCall{}
           | %LlmCall.ToolResult{}
-          | %LlmCall.Content.Thinking{text: String.t(), signature: String.t() | nil}
+          | %LlmCall.Content.Thinking{
+              text: String.t(),
+              signature: String.t() | nil,
+              id: String.t() | nil
+            }
           | %LlmCall.Content.Raw{type: String.t() | nil, data: map()}
 end

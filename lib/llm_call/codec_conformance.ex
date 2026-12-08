@@ -212,8 +212,9 @@ defmodule LlmCall.Codec.Conformance do
       Conformance.assert_replays(codec, request,
         text: :ok,
         tool_call: :ok,
-        thinking: :rejected,
-        thinking_without_signature: :rejected,
+        thinking: :ok,
+        thinking_without_signature: :ok,
+        thinking_without_id: :rejected,
         raw: :rejected
       )
 
@@ -222,8 +223,9 @@ defmodule LlmCall.Codec.Conformance do
   drop. A part the caller omits is not checked: a protocol that cannot express it at
   all has no rule to pin.
 
-  The parts are `:text`, `:thinking`, `:thinking_without_signature`, `:tool_call`, and
-  `:raw`. What each codec answers is the table in `docs/design.md` §8.3.
+  The parts are `:text`, `:thinking`, `:thinking_without_signature`,
+  `:thinking_without_id`, `:tool_call`, and `:raw`. What each codec answers is the table
+  in `docs/design.md` §8.3.
   """
   @spec assert_replays(module(), LlmCall.Request.t(), keyword()) :: :ok
   def assert_replays(codec, request, expectations) do
