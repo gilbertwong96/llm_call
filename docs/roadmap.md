@@ -205,7 +205,7 @@ open. The other asymmetry left standing is observability: a lane emits no
 not yet closed.
 
 The embedding family is the rest of the release: the first operation family added since
-0.1, built as the row in §10.3 describes — a small IR (`LlmCall.Embedding.Request`,
+0.1, built as the row in §11.3 describes — a small IR (`LlmCall.Embedding.Request`,
 `.Vector`, `.Response`, `.Capabilities`) with both client tiers (`embed/3` and the
 transport-free encode/decode functions) and three adapters: OpenAI `POST /v1/embeddings`,
 Gemini `batchEmbedContents`, and Bedrock's `InvokeModel`, which reuses the signer the 0.3
@@ -268,7 +268,7 @@ resumed session has to send to continue the turn it came from.
   `encrypted_content`, in the order the parts were decoded, so a turn that reasoned
   before each tool call goes back the way it arrived. One shape it refuses rather than
   forwards: a turn that would end with a reasoning item. An item whose summary text is
-  empty decodes as `%Content.Raw{}` and goes back verbatim.
+  empty decodes as `%Content.Raw{}` and is replayable from 0.10 (§10).
 
 ## 10. Delivered in 0.10
 
@@ -297,7 +297,7 @@ WebSocket transport. Further families follow the same rule as design §25.3.1: *
 operation is a new IR plus a codec behaviour**, and never a new field on `Request`.
 Adding one is therefore additive and does not disturb the IR contract.
 
-### 10.1 What a family costs
+### 11.1 What a family costs
 
 A codec is small; the fixed cost per family is what surrounds it, and it multiplies per
 provider:
@@ -318,7 +318,7 @@ That cost model is the reason the order below exists: breadth is the wrong thing
 first. The library's claim is a verifiable wire contract, not "every model in every
 modality"; a full-client library already occupies that ground.
 
-### 10.2 Prerequisite: parameterise the family
+### 11.2 Prerequisite: parameterise the family
 
 Completion and media are currently two hand-written pipelines: two behaviours, two
 adapter macros, two conformance skeletons, two client surfaces. Writing a third and
@@ -326,10 +326,10 @@ fourth family by hand multiplies that plumbing. Before family #3, one refactor t
 "a family" into a parameterised mechanism — codec behaviour, adapter macro, conformance
 skeleton, client entry points — with media as its first instance. That is a
 reorganisation, not a feature, and it belongs in a 0.x minor. That refactor has
-since landed, narrower than this paragraph describes; §10.3 records what actually
+since landed, narrower than this paragraph describes; §11.3 records what actually
 shipped.
 
-### 10.3 Order and verdict
+### 11.3 Order and verdict
 
 | Operation | Canonical shape | New family | Demand | Plan |
 | --- | --- | --- | --- | --- |
@@ -356,7 +356,7 @@ Embeddings, the first row, arrived in 0.6; §6 records what it contains. Rerank 
 arrive with it and remains the next family; why its Bedrock cost is the codec alone is
 the paragraph above.
 
-The §10.2 refactor landed before it, narrower than the paragraph describes:
+The §11.2 refactor landed before it, narrower than the paragraph describes:
 `complete/3`, `generate/3` and `embed/3` share one dispatch in `LlmCall`, while the
 family's behaviour, adapter macro and conformance module stay separate, because they
 differ for a reason. Design §25.3.1 now carries the checklist that difference leaves
@@ -370,7 +370,7 @@ the chat layer, but the workaround put one provider's vocabulary in the shared l
 Family #4 should not inherit that silently: either the helpers stay provider-neutral, or
 the dependency policy names the provider helpers a family may share.
 
-### 10.4 Criteria for adding a family
+### 11.4 Criteria for adding a family
 
 A family enters the core only when all three hold:
 

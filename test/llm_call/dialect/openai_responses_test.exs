@@ -1609,6 +1609,44 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert String.length(text) <= 65
   end
 
+  test "a skipped part between two streamed ones counts too" do
+    item =
+      Fx.reasoning_item(
+        summary: [
+          %{"type" => "summary_text", "text" => "a"},
+          %{"type" => "summary_text", "text" => ""},
+          %{"type" => "summary_text", "text" => "c"}
+        ]
+      )
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_delta("c", 0, summary_index: 2),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert {:ok, %{content: [%Content.Thinking{text: decoded}]}} =
+             Responses.decode_response(%{"output" => [item], "status" => "completed"}, %Config{})
+
+    assert [%Content.Thinking{text: "a\n\nc"}] = fold(events)
+    assert decoded == "a\n\nc"
+  end
+
+  test "a float part index that is a whole number is accepted" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_delta("b", 0, summary_index: 1.0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "a\nb"}] = fold(events)
+  end
+
   test "a summary that starts at a later part marks the separators it skipped" do
     item =
       Fx.reasoning_item(
