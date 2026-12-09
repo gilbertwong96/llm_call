@@ -668,6 +668,16 @@ defmodule LlmCall.Dialect.OpenAIChatTest do
              )
   end
 
+  test "the Chat wire still refuses raw content in a request" do
+    part = %Content.Raw{type: "additional_tools", data: %{"type" => "additional_tools"}}
+
+    assert {:error, %Error{kind: :validation}} =
+             Chat.validate_request(
+               text_request(messages: [%Message{role: :user, content: [part]}]),
+               %Config{}
+             )
+  end
+
   test "unencodable tool call arguments are a typed error" do
     messages = [
       %Message{

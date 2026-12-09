@@ -143,12 +143,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   end
 
   defp encode_message(%Message{role: :user, content: content}, json) do
-    {results, other_parts} = Enum.split_with(content, &is_struct(&1, ToolResult))
-
-    with {:ok, outputs} <- Helpers.map_ok(results, &encode_tool_result/1),
-         {:ok, parts} <- Helpers.map_ok(other_parts, &encode_input_part(&1, json)) do
-      message = message_item("user", parts)
-      {:ok, outputs ++ message}
+    with {:ok, groups} <- Helpers.map_ok(user_groups(content), &encode_user_group(&1, json)) do
+      {:ok, List.flatten(groups)}
     end
   end
 
@@ -157,6 +153,44 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
            Helpers.map_ok(assistant_groups(content), &encode_assistant_group(&1, json)) do
       {:ok, List.flatten(groups)}
     end
+  end
+
+  defp user_groups(content) do
+    Enum.chunk_by(content, fn
+      %ToolResult{} -> :item
+      %Content.Raw{} -> :item
+      _part -> :message
+    end)
+  end
+
+  defp encode_user_group([part | _] = parts, json) do
+    if item_part?(part) do
+      Helpers.map_ok(parts, &encode_user_item/1)
+    else
+      with {:ok, encoded} <- Helpers.map_ok(parts, &encode_input_part(&1, json)) do
+        {:ok, message_item("user", encoded)}
+      end
+    end
+  end
+
+  defp item_part?(%ToolResult{}) do
+    true
+  end
+
+  defp item_part?(%Content.Raw{}) do
+    true
+  end
+
+  defp item_part?(_part) do
+    false
+  end
+
+  defp encode_user_item(%ToolResult{} = result) do
+    encode_tool_result(result)
+  end
+
+  defp encode_user_item(%Content.Raw{data: data}) do
+    {:ok, data}
   end
 
   defp assistant_groups(content) do
@@ -178,6 +212,10 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   defp encode_assistant_item(%Content.Thinking{} = thinking, _json) do
     {:ok, encode_reasoning_item(thinking)}
+  end
+
+  defp encode_assistant_item(%Content.Raw{data: data}, _json) do
+    {:ok, data}
   end
 
   defp encode_assistant_item(%ToolCall{} = call, json) do
@@ -512,9 +550,19 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     )
   end
 
-  defp validate_part_shape(_role, %Content.Raw{}, _json) do
-    Helpers.error(@codec, "raw content is not supported in a request")
+  defp validate_part_shape(_role, %Content.Raw{data: %{"type" => type} = data}, json)
+       when is_binary(type) do
+    case LlmCall.JSON.encode(json, data) do
+      {:ok, _encoded} -> :ok
+      {:error, _reason} -> Helpers.error(@codec, "raw content must be JSON-encodable")
+    end
   end
+
+  defp validate_part_shape(_role, %Content.Raw{data: %{}}, _json),
+    do: Helpers.error(@codec, "raw content requires an item type")
+
+  defp validate_part_shape(_role, %Content.Raw{}, _json),
+    do: Helpers.error(@codec, "raw content requires a map payload")
 
   defp validate_part_shape(_role, _part, _json),
     do: Helpers.error(@codec, "unsupported content part")

@@ -497,6 +497,65 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert message =~ "reasoning: %LlmCall.Reasoning{summary: :auto}"
   end
 
+  test "a raw additional_tools item is encoded verbatim, in order" do
+    item = %{"type" => "additional_tools", "tools" => [%{"type" => "function", "name" => "f"}]}
+
+    messages = [
+      %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+      %Message{role: :assistant, content: [%Content.Raw{type: "additional_tools", data: item}]},
+      %Message{role: :user, content: [%Content.Raw{type: "additional_tools", data: item}]}
+    ]
+
+    assert [
+             %{"type" => "message", "role" => "user"},
+             ^item,
+             ^item
+           ] = encode(text_request(messages: messages)).body["input"]
+  end
+
+  test "two raw items stay two elements and keep their position between text runs" do
+    first = %{"type" => "additional_tools", "tools" => []}
+    second = %{"type" => "tool_search_call", "id" => "ts_1"}
+
+    messages = [
+      %Message{
+        role: :user,
+        content: [
+          %Content.Text{text: "before"},
+          %Content.Raw{type: "additional_tools", data: first},
+          %Content.Raw{type: "tool_search_call", data: second},
+          %Content.Text{text: "after"}
+        ]
+      }
+    ]
+
+    assert [
+             %{"type" => "message", "role" => "user", "content" => [%{"text" => "before"}]},
+             ^first,
+             ^second,
+             %{"type" => "message", "role" => "user", "content" => [%{"text" => "after"}]}
+           ] = encode(text_request(messages: messages)).body["input"]
+  end
+
+  test "a raw item without a binary type, without a map payload, or that cannot be encoded is refused" do
+    for {part, message} <- [
+          {%Content.Raw{type: "x", data: %{}}, "raw content requires an item type"},
+          {%Content.Raw{type: "x", data: %{type: "additional_tools"}},
+           "raw content requires an item type"},
+          {%Content.Raw{type: "x", data: "not a map"}, "raw content requires a map payload"},
+          {%Content.Raw{type: "x", data: %{"type" => "x", "bad" => {1, 2}}},
+           "raw content must be JSON-encodable"}
+        ] do
+      assert {:error, %Error{kind: :validation, message: text}} =
+               Responses.validate_request(
+                 text_request(messages: [%Message{role: :user, content: [part]}]),
+                 %Config{}
+               )
+
+      assert text =~ message
+    end
+  end
+
   test "unsupported canonical values are validation errors, never silent drops" do
     assert {:error, %Error{message: raw_message}} =
              Responses.validate_request(
