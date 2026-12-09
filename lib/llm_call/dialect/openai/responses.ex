@@ -676,7 +676,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
          blocks: %{},
          pending_tools: [],
          tool_call?: false,
-         finished?: false
+         finished?: false,
+         reasoning: %{}
        })}
     end
   end
@@ -839,20 +840,25 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     item = map_or_empty(term["item"])
     index = Helpers.index(term["output_index"])
 
-    if item["type"] == "function_call" and index in data.pending_tools do
-      delta = %StreamDelta.ToolCall{
-        id: item["call_id"],
-        name: item["name"],
-        arguments: item["arguments"],
-        index: index
-      }
+    cond do
+      item["type"] == "reasoning" ->
+        reasoning_done(term, config, state)
 
-      data = %{data | pending_tools: List.delete(data.pending_tools, index)}
+      item["type"] == "function_call" and index in data.pending_tools ->
+        delta = %StreamDelta.ToolCall{
+          id: item["call_id"],
+          name: item["name"],
+          arguments: item["arguments"],
+          index: index
+        }
 
-      {:ok, [Helpers.event(:tool_call_stop, index, delta, term, config)],
-       StreamState.new(__MODULE__, data)}
-    else
-      {:ok, [], state}
+        data = %{data | pending_tools: List.delete(data.pending_tools, index)}
+
+        {:ok, [Helpers.event(:tool_call_stop, index, delta, term, config)],
+         StreamState.new(__MODULE__, data)}
+
+      true ->
+        {:ok, [], state}
     end
   end
 
@@ -1157,26 +1163,63 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp thinking_delta(term, config, state) do
     case term["delta"] do
       text when is_binary(text) ->
+        index = Helpers.index(term["output_index"])
+
         delta = %StreamDelta.Thinking{
           text: text,
           signature: nil,
           id: stream_token(term["item_id"])
         }
 
-        {:ok,
-         [
-           Helpers.event(
-             :thinking_delta,
-             Helpers.index(term["output_index"]),
-             delta,
-             term,
-             config
-           )
-         ], state}
+        data = StreamState.data(state)
+        entry = reasoning_entry(data, index)
+        data = put_reasoning(data, index, %{entry | text?: true})
+
+        {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
+         StreamState.new(__MODULE__, data)}
 
       other ->
         {:error, invalid_response("reasoning delta is not a string: #{inspect(other)}")}
     end
+  end
+
+  # The completed item is the authority for a reasoning item: it carries the id and the
+  # final `encrypted_content`, and the text when the stream sent none. One item gets one
+  # terminal event, so a repeated `output_item.done` adds nothing.
+  defp reasoning_done(term, config, state) do
+    data = StreamState.data(state)
+    item = map_or_empty(term["item"])
+    index = Helpers.index(term["output_index"])
+    entry = reasoning_entry(data, index)
+
+    if entry.done? do
+      {:ok, [], state}
+    else
+      data = put_reasoning(data, index, %{entry | done?: true})
+
+      case decode_reasoning_item(item) do
+        {:ok, [%Content.Thinking{text: text}]} ->
+          delta = %StreamDelta.Thinking{
+            text: if(entry.text?, do: "", else: text),
+            signature: stream_token(item["encrypted_content"]),
+            id: stream_token(item["id"])
+          }
+
+          {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
+           StreamState.new(__MODULE__, data)}
+
+        {:ok, [%Content.Raw{}]} ->
+          {:ok, [], StreamState.new(__MODULE__, data)}
+      end
+    end
+  end
+
+  defp reasoning_entry(data, index) do
+    Map.get(data.reasoning, index, %{text?: false, last: nil, done?: false})
+  end
+
+  defp put_reasoning(data, index, entry) do
+    %{data | reasoning: Map.put(data.reasoning, index, entry)}
   end
 
   defp stream_token(value) when is_binary(value) and value != "", do: value

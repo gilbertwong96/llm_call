@@ -1138,6 +1138,161 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert message =~ "reasoning items require an id to be replayed"
   end
 
+  test "the terminal reasoning delta carries the item id and the encrypted content" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.output_item_added(Fx.reasoning_item(), 0),
+        Fx.reasoning_delta("Checked"),
+        Fx.reasoning_delta(" the weather"),
+        Fx.output_item_done(Fx.reasoning_item(), 0),
+        Fx.completed()
+      ])
+
+    assert [
+             %StreamDelta.Thinking{text: "Checked"},
+             %StreamDelta.Thinking{text: " the weather"},
+             %StreamDelta.Thinking{text: "", id: "rs_1", signature: "enc_1"}
+           ] = thinking_deltas(events)
+
+    assert [%Content.Thinking{text: "Checked the weather", id: "rs_1", signature: "enc_1"}] =
+             fold(events)
+  end
+
+  test "a summary that only arrives at output_item.done becomes the block's text" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.output_item_added(Fx.reasoning_item(), 0),
+        Fx.output_item_done(Fx.reasoning_item(), 0),
+        Fx.completed()
+      ])
+
+    assert [%StreamDelta.Thinking{text: "Checked the weather", id: "rs_1", signature: "enc_1"}] =
+             thinking_deltas(events)
+
+    assert [%Content.Thinking{text: "Checked the weather", id: "rs_1", signature: "enc_1"}] =
+             fold(events)
+  end
+
+  test "a folded streamed block encodes back with its encrypted content" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("Checked the weather"),
+        Fx.output_item_done(Fx.reasoning_item(), 0),
+        Fx.output_item_added(%{"type" => "message", "role" => "assistant"}, 1),
+        Fx.content_part_added(%{"type" => "output_text"}, 1),
+        Fx.text_delta("It is sunny", 1),
+        Fx.completed()
+      ])
+
+    input =
+      encode(
+        text_request(
+          messages: [
+            %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+            %Message{role: :assistant, content: fold(events)}
+          ]
+        )
+      ).body["input"]
+
+    assert [
+             _,
+             %{
+               "type" => "reasoning",
+               "id" => "rs_1",
+               "summary" => [%{"type" => "summary_text", "text" => "Checked the weather"}],
+               "encrypted_content" => "enc_1"
+             },
+             _
+           ] = input
+  end
+
+  test "an item id that only arrives at output_item.done still reaches the folded block" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("why", 0, item_id: nil),
+        Fx.output_item_done(Fx.reasoning_item(), 0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "why", id: "rs_1", signature: "enc_1"}] = fold(events)
+  end
+
+  test "encrypted content announced on output_item.added is never used" do
+    added = Fx.reasoning_item(encrypted_content: "partial")
+    done = Fx.reasoning_item() |> Map.delete("encrypted_content")
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.output_item_added(added, 0),
+        Fx.reasoning_delta("why"),
+        Fx.output_item_done(done, 0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{signature: nil, id: "rs_1"}] = fold(events)
+  end
+
+  test "junk on encrypted_content is nil, not a raise" do
+    for junk <- [42, %{}, "", []] do
+      events =
+        stream_events([
+          Fx.created(),
+          Fx.reasoning_delta("why"),
+          Fx.output_item_done(Fx.reasoning_item(encrypted_content: junk), 0),
+          Fx.completed()
+        ])
+
+      assert [%Content.Thinking{signature: nil}] = fold(events)
+    end
+  end
+
+  test "two reasoning items keep their own ids and encrypted content" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("first", 0, item_id: "rs_1"),
+        Fx.output_item_done(Fx.reasoning_item(id: "rs_1", encrypted_content: "enc_1"), 0),
+        Fx.reasoning_delta("second", 1, item_id: "rs_2"),
+        Fx.output_item_done(Fx.reasoning_item(id: "rs_2", encrypted_content: "enc_2"), 1),
+        Fx.completed()
+      ])
+
+    assert [
+             %Content.Thinking{text: "first", id: "rs_1", signature: "enc_1"},
+             %Content.Thinking{text: "second", id: "rs_2", signature: "enc_2"}
+           ] = fold(events)
+  end
+
+  test "a second output_item.done for the same reasoning item emits nothing" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("why"),
+        Fx.output_item_done(Fx.reasoning_item(), 0),
+        Fx.output_item_done(Fx.reasoning_item(), 0),
+        Fx.completed()
+      ])
+
+    assert 2 == length(Enum.filter(events, &(&1.type == :thinking_delta)))
+    assert [%Content.Thinking{text: "why"}] = fold(events)
+  end
+
+  test "a stream cut short before output_item.done has no terminal delta and still finalizes" do
+    events = stream_events([Fx.created(), Fx.reasoning_delta("why"), Fx.incomplete_event()])
+
+    assert [
+             %StreamEvent{type: :message_start},
+             %StreamEvent{type: :thinking_delta, delta: %StreamDelta.Thinking{signature: nil}},
+             %StreamEvent{type: :message_delta, delta: %StreamDelta.MessageDelta{}},
+             %StreamEvent{type: :message_stop}
+           ] = events
+  end
+
   test "streamed failures and error events are typed errors" do
     assert {:ok, state} = Responses.init_stream(text_request(), %Config{})
 
