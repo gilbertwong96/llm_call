@@ -1285,7 +1285,7 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
         Fx.completed()
       ])
 
-    assert 2 == length(Enum.filter(events, &(&1.type == :thinking_delta)))
+    assert [%StreamDelta.Thinking{}, %StreamDelta.Thinking{}] = thinking_deltas(events)
     assert [%Content.Thinking{text: "why"}] = fold(events)
   end
 
@@ -1421,6 +1421,33 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert [%Content.Thinking{text: "ab"}] = fold(events)
   end
 
+  test "an empty delta does not hide the item's own text" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta(""),
+        Fx.output_item_done(Fx.reasoning_item(), 0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "Checked the weather", id: "rs_1", signature: "enc_1"}] =
+             fold(events)
+  end
+
+  test "an empty-summary item whose text never streamed does not become an empty summary" do
+    item = Fx.reasoning_item(summary: [])
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta(""),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Raw{type: "reasoning", data: ^item}] = fold(events)
+  end
+
   test "reasoning done-text events emit nothing" do
     events =
       stream_events([
@@ -1515,6 +1542,23 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
         %Message{role: :assistant, content: content}
       ]
     )
+  end
+
+  test "a reasoning delta's part boundary does not leak between items" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("first", 0, summary_index: 1),
+        Fx.output_item_done(Fx.reasoning_item(id: "rs_1"), 0),
+        Fx.reasoning_delta("second", 1, summary_index: 0),
+        Fx.output_item_done(Fx.reasoning_item(id: "rs_2", encrypted_content: "enc_2"), 1),
+        Fx.completed()
+      ])
+
+    assert [
+             %Content.Thinking{text: "first"},
+             %Content.Thinking{text: "second"}
+           ] = fold(events)
   end
 
   test "streamed failures and error events are typed errors" do

@@ -47,8 +47,10 @@ defmodule LlmCall.StreamDelta.Thinking do
   On the Responses wire the last delta of a reasoning item carries its `id` and the
   item's `encrypted_content` in `signature`, with an empty `text`. An item the IR
   cannot model — one whose summary text is empty — arrives as
-  `%LlmCall.StreamDelta.Raw{}` on a `:message_delta` instead, and folds into
-  `%LlmCall.Content.Raw{type: "reasoning", data: delta.data}`.
+  `%LlmCall.StreamDelta.Raw{}` on a `:message_delta` when the stream sent no text for
+  it, and folds into `%LlmCall.Content.Raw{type: "reasoning", data: delta.data}`.
+  When text was streamed, that item completes with the terminal `:thinking_delta`
+  instead, so the text the caller already folded stands.
   """
 
   @type t :: %__MODULE__{

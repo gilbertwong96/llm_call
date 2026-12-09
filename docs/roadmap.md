@@ -274,13 +274,18 @@ resumed session has to send to continue the turn it came from.
 Streaming is in it too. Every thinking delta carries the item's id, and
 `response.output_item.done` — the authority for the item — emits one terminal delta with
 the id and `encrypted_content`, and with the item's text when the stream sent none. An
-item whose summary text is empty goes back verbatim as a `%StreamDelta.Raw{}`, so a block
-folded from a stream encodes back the way the same turn decodes without streaming. A
-multi-part summary folds newline-joined, as the decoder joins it.
+item whose summary text is empty goes back verbatim as a `%StreamDelta.Raw{}` when the
+stream sent no text for it, so a block folded from a stream encodes back the way the
+same turn decodes without streaming. A multi-part summary folds newline-joined, as the
+decoder joins it.
 
-Not in it: a streamed turn that sends both reasoning summary text and raw reasoning text
-for one item. The decoder prefers the summary there; the stream folds both as text,
-because reconciling them would mean buffering the turn.
+Not in it: an item whose only text arrives as raw reasoning text
+(`response.reasoning_text.delta`, empty summary). Decoded without streaming it stays
+`%Content.Raw{}` with its `content` intact; folded from a stream it becomes
+`%Content.Thinking{}` and goes back as one `summary` entry, because reconciling them
+would mean buffering the turn. Nor is a turn that streams both summary text and raw
+reasoning text for one item: the decoder prefers the summary there, and the stream folds
+both as text.
 
 ## 10. Further operation families
 

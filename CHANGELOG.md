@@ -12,7 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the item's id, and `response.output_item.done` emits one terminal delta carrying the id
   and `encrypted_content`, so a block folded from a stream goes back the way a decoded one
   does. An item the IR cannot model — one whose summary text is empty — arrives verbatim
-  as a `%LlmCall.StreamDelta.Raw{}` on `:message_delta`.
+  as a `%LlmCall.StreamDelta.Raw{}` on `:message_delta` when the stream sent no text for
+  it, so the text a caller already folded stands.
 - A `%LlmCall.Content.Raw{}` in a Responses request is now encoded verbatim as an `input`
   element, in the order the part appears — the escape hatch for input items the IR does not
   model, such as `additional_tools`. An item needs a binary `"type"` inside `data` and must
@@ -22,6 +23,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A streamed reasoning item whose text arrives only as `response.reasoning_text.delta`
+  folds into `%LlmCall.Content.Thinking{}` and goes back as one `summary` entry, while
+  decoding the same item without streaming yields `%Content.Raw{}` with its `content`
+  intact. Reconciling the two would mean buffering the turn. An item whose summary text
+  is empty and that streamed no text still goes back verbatim.
 - A streamed multi-part reasoning summary now folds newline-joined, the way the decoder
   joins the parts, and `response.reasoning_summary_text.done` /
   `response.reasoning_text.done` no longer emit a raw `:message_delta`.

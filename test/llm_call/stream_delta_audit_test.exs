@@ -8,7 +8,7 @@ defmodule LlmCall.StreamDeltaAuditTest do
   leaves are skipped, since removing them can never change an event), decode the
   whole stream again, and compare `{type, delta, index}` for every event.
 
-  The deltas are the point: `StreamDelta.Text.text`, `.Thinking.text`/`.signature`,
+  The deltas are the point: `StreamDelta.Text.text`, `.Thinking.text`/`.signature`/`.id`,
   `.ToolCall.id`/`.name`/`.arguments`/`.index`, `.MessageDelta.stop_reason`/`.usage`,
   `.MessageStart.id`/`.model`, and `StreamEvent.index` each have to be filled from
   somewhere. A field this test reports as ignored is either an echo (`choices[].index`,

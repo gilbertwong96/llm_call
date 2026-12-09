@@ -1357,7 +1357,8 @@ A reasoning block is not one event: the text arrives incrementally, and a provid
 that signs its thinking blocks — Anthropic on every block, Gemini on the thought
 parts before a function call — sends the signature in a separate event whose `text`
 is `""`. A caller that folds only `text` builds a block the next request cannot
-carry: the fold has to append `delta.text` and keep `delta.signature` when it is set.
+carry: the fold has to append `delta.text`, keep `delta.signature` when it is set, and
+keep `delta.id` when it is set — a Responses reasoning item is refused without its id.
 
 ### 12.1 Streaming tool-call assembly
 

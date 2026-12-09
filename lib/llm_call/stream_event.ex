@@ -33,7 +33,8 @@ defmodule LlmCall.StreamEvent do
             }
           | %LlmCall.StreamDelta.Thinking{
               text: String.t(),
-              signature: String.t() | nil
+              signature: String.t() | nil,
+              id: String.t() | nil
             }
           | %LlmCall.StreamDelta.MessageDelta{
               stop_reason: LlmCall.stop_reason() | nil,

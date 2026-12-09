@@ -50,8 +50,15 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   last delta carries its `encrypted_content` too, with an empty `text` when the stream
   already sent the text and the item's own text when it did not. An item the IR cannot
   model — one whose summary text is empty — goes back verbatim as a
-  `%StreamDelta.Raw{}` `:message_delta` instead, so folding a stream yields what
-  decoding the same turn without streaming yields.
+  `%StreamDelta.Raw{}` `:message_delta` when the stream sent no text for it, so folding
+  a stream yields what decoding the same turn without streaming yields.
+
+  One shape is not reconciled: an item whose only text arrives as
+  `response.reasoning_text.delta` (raw reasoning text, empty summary). Decoding it
+  without streaming yields `%Content.Raw{}`, keeping `summary: []` and the `content`
+  entries; folded from a stream it yields `%Content.Thinking{}`, which goes back as a
+  single `summary` entry. Reconciling them would mean buffering the turn, so the
+  streamed form wins there.
   """
 
   @path "/v1/responses"
@@ -1186,7 +1193,10 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   # Both reasoning delta events carry the same fragment shape, so they share the
   # guard and the event they build. A delta that opens a new part of the same kind is
-  # separated by a newline, the way the decoder joins the parts of a summary.
+  # separated by a newline, the way the decoder joins the parts of a summary. An empty
+  # delta says nothing a caller could fold, so it emits no event and leaves the item's
+  # own text to reach the block at `output_item.done`; it still records its part, so the
+  # boundary after it is the same boundary the decoder marks.
   defp thinking_delta(term, config, state) do
     case term["delta"] do
       text when is_binary(text) ->
@@ -1195,22 +1205,28 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
         data = StreamState.data(state)
         entry = reasoning_entry(data, index)
-
-        delta = %StreamDelta.Thinking{
-          text: if(part_boundary?(entry, kind, part), do: "\n" <> text, else: text),
-          signature: nil,
-          id: stream_token(term["item_id"])
-        }
+        emitted = if(part_boundary?(entry, kind, part), do: "\n" <> text, else: text)
 
         data =
           put_reasoning(data, index, %{
             entry
-            | text?: true,
+            | text?: entry.text? or emitted != "",
               last: if(is_integer(part), do: {kind, part}, else: entry.last)
           })
 
-        {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
-         StreamState.new(__MODULE__, data)}
+        state = StreamState.new(__MODULE__, data)
+
+        delta = %StreamDelta.Thinking{
+          text: emitted,
+          signature: nil,
+          id: stream_token(term["item_id"])
+        }
+
+        if emitted == "" do
+          {:ok, [], state}
+        else
+          {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)], state}
+        end
 
       other ->
         {:error, invalid_response("reasoning delta is not a string: #{inspect(other)}")}
@@ -1223,7 +1239,7 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp reasoning_part(%{"type" => "response.reasoning_text.delta"} = term),
     do: {:content, term["content_index"]}
 
-  defp part_boundary?(%{text?: true, last: {kind, previous}}, kind, part)
+  defp part_boundary?(%{last: {kind, previous}}, kind, part)
        when is_integer(previous) and is_integer(part) and previous != part,
        do: true
 
