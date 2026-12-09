@@ -28,9 +28,10 @@ defmodule LlmCall.Capabilities do
   A breakpoint is still reachable where the protocol has a block of its own for
   one: `Content.Raw` in a message or in `system:`, and `ToolSpec.provider_options`
   for tool definitions. Those are escape hatches, not canonical fields, and each
-  codec accepts or refuses them: Anthropic and Gemini pass a raw block through,
-  OpenAI Chat, OpenAI Responses and Bedrock Converse refuse it, matching what
-  they do for a message part. Anthropic's prompt cache is opt-in, so without a
+  codec accepts or refuses them: Anthropic, Gemini and OpenAI Responses pass a raw
+  block through in a message, OpenAI Chat and Bedrock Converse refuse it, and
+  OpenAI Responses refuses it in `system:`, where `instructions` is a string.
+  Anthropic's prompt cache is opt-in, so without a
   breakpoint its counters read zero — the fields are present, which is all
   `prompt_cache` promises.
 

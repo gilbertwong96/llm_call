@@ -497,8 +497,7 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
                %Config{}
              )
 
-    assert [%{"type" => "reasoning", "id" => "rs_9", "summary" => []}, %{"type" => "message"}] =
-             encoded.body["input"]
+    assert [^item, %{"type" => "message"}] = encoded.body["input"]
   end
 
   test "a raw reasoning item at the end of a turn is refused" do
@@ -625,8 +624,7 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
                %Config{}
              )
 
-    assert [%{"type" => "web_search_call", "action" => %{"query" => "elixir"}}, _] =
-             encoded.body["input"]
+    assert [^item, _] = encoded.body["input"]
   end
 
   test "a decoded annotation is not an input item and is refused on the way back" do
@@ -749,6 +747,32 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
              %{"type" => "function_call"},
              %{"type" => "function_call_output"},
              %{"type" => "message", "role" => "user"}
+           ] = input
+  end
+
+  test "a raw item keeps its position between two assistant text runs" do
+    item = %{"type" => "additional_tools", "tools" => []}
+
+    input =
+      encode(
+        text_request(
+          messages: [
+            %Message{
+              role: :assistant,
+              content: [
+                %Content.Text{text: "before"},
+                %Content.Raw{type: "additional_tools", data: item},
+                %Content.Text{text: "after"}
+              ]
+            }
+          ]
+        )
+      ).body["input"]
+
+    assert [
+             %{"type" => "message", "role" => "assistant", "content" => [%{"text" => "before"}]},
+             ^item,
+             %{"type" => "message", "role" => "assistant", "content" => [%{"text" => "after"}]}
            ] = input
   end
 

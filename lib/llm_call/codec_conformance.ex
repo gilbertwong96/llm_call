@@ -215,7 +215,7 @@ defmodule LlmCall.Codec.Conformance do
         thinking: :ok,
         thinking_without_signature: :ok,
         thinking_without_id: :rejected,
-        raw: :rejected
+        raw: :ok
       )
 
   `:ok` means `encode_request/2` succeeds with that part in an assistant message;

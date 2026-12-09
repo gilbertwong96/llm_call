@@ -477,7 +477,8 @@ differs:
 Placement is not the only difference. OpenAI Responses' `instructions` is a
 string, so a raw block has nowhere to go there, and OpenAI Chat and Bedrock
 Converse refuse `Content.Raw` in a message as well. Anthropic and Gemini accept
-it in both places. That is why `Helpers.validate_system/3` takes `raw?:`
+it in both places, and OpenAI Responses accepts one in a message but not in
+`instructions`. That is why `Helpers.validate_system/3` takes `raw?:`
 instead of deciding once for every codec: a shape the IR admits is still the
 codec's call to encode or refuse.
 

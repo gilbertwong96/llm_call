@@ -6,8 +6,9 @@ defmodule LlmCall.Request do
   differently (leading message, top-level field, or instruction field). It is text,
   plus `Content.Raw` where the codec accepts a raw block: Anthropic and Gemini do,
   and that is how a cache breakpoint is placed on the stable prefix. The codecs
-  whose protocol has no block shape for it refuse the raw part in this field the
-  same way they refuse it in a message, so the rule is one rule.
+  whose protocol has no block shape for it refuse the raw part in this field, and
+  OpenAI Responses refuses it here while accepting one in a message, because its
+  `instructions` is a string.
 
   `provider_options` is keyed by provider namespace and is for features the
   canonical layer cannot express. `params` covers the sampling and length
