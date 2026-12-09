@@ -1584,6 +1584,31 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert [%Content.Thinking{text: "abc\nd"}] = fold(events)
   end
 
+  test "a negative part index is ignored instead of raising" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("x", 0, summary_index: -1),
+        Fx.completed()
+      ])
+
+    assert [%StreamDelta.Thinking{text: "x"}] = thinking_deltas(events)
+    assert [%Content.Thinking{text: "x"}] = fold(events)
+  end
+
+  test "a huge part index does not turn one event into a huge separator" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("x", 0, summary_index: 1_000_000_000),
+        Fx.completed()
+      ])
+
+    assert [%StreamDelta.Thinking{text: text}] = thinking_deltas(events)
+    assert String.ends_with?(text, "x")
+    assert String.length(text) <= 65
+  end
+
   test "a summary that starts at a later part marks the separators it skipped" do
     item =
       Fx.reasoning_item(

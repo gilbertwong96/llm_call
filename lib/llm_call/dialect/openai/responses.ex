@@ -66,6 +66,10 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   @envelope_keys ~w(model input instructions tools tool_choice text reasoning stream)
 
+  # One separator per skipped summary part; a real summary has a handful, so anything past
+  # this is a malformed index rather than a part count worth allocating for.
+  @max_skipped_parts 64
+
   @default_reserved_keys @envelope_keys ++ ~w(max_output_tokens temperature top_p)
 
   @tool_reserved_keys ~w(name description parameters strict)
@@ -1265,11 +1269,14 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   # drifts from what the decoder produces.
   defp boundary_count(entry, kind, part) do
     case {last_part(entry, kind), part} do
-      {nil, part} when is_integer(part) -> part
+      {nil, part} when is_integer(part) -> min(part, @max_skipped_parts)
       {previous, part} when is_integer(previous) and is_integer(part) and previous != part -> 1
       _other -> 0
     end
   end
+
+  defp part_index(value) when is_integer(value) and value >= 0, do: value
+  defp part_index(_value), do: nil
 
   # Parts of one reasoning item are append-only on the wire, as the official SDKs assume:
   # a part index that goes backwards means the transcript cannot be folded in order, so it
@@ -1290,10 +1297,14 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp part_label(:content), do: "reasoning text part"
 
   defp reasoning_part(%{"type" => "response.reasoning_summary_text.delta"} = term),
-    do: {:summary, term["summary_index"]}
+    do: {:summary, part_index(term["summary_index"])}
 
   defp reasoning_part(%{"type" => "response.reasoning_text.delta"} = term),
-    do: {:content, term["content_index"]}
+    do: {:content, part_index(term["content_index"])}
+
+  # The index is provider-controlled and reaches a string allocation, so a value that is
+  # not a position is dropped rather than carried: a negative one would raise, and an
+  # absurd skip is bounded by `boundary_count/3`.
 
   # The completed item is the authority for a reasoning item: it carries the id and the
   # final `encrypted_content`, and the text when the stream sent none. One item gets one
