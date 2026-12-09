@@ -455,18 +455,20 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
              Responses.encode_request(text_request(messages: messages), %Config{})
   end
 
-  test "a reasoning item with no summary text decodes as Raw and cannot be replayed" do
+  test "a reasoning item with no summary text decodes as Raw and goes back verbatim" do
+    item = %{
+      "type" => "reasoning",
+      "id" => "rs_9",
+      "summary" => [],
+      "encrypted_content" => "enc_9"
+    }
+
     payload = %{
       "id" => "resp_9",
       "model" => "o4-mini",
       "status" => "completed",
       "output" => [
-        %{
-          "type" => "reasoning",
-          "id" => "rs_9",
-          "summary" => [],
-          "encrypted_content" => "enc_9"
-        },
+        item,
         %{
           "type" => "message",
           "id" => "msg_9",
@@ -476,10 +478,31 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
       ]
     }
 
-    assert {:ok, %{content: [%Content.Raw{type: "reasoning", data: item}, %Content.Text{}]}} =
+    assert {:ok, %{content: [%Content.Raw{type: "reasoning", data: ^item}, %Content.Text{}]}} =
              Responses.decode_response(payload, %Config{})
 
-    assert item["id"] == "rs_9"
+    assert {:ok, encoded} =
+             Responses.encode_request(
+               text_request(
+                 messages: [
+                   %Message{
+                     role: :assistant,
+                     content: [
+                       %Content.Raw{type: "reasoning", data: item},
+                       %Content.Text{text: "hi"}
+                     ]
+                   }
+                 ]
+               ),
+               %Config{}
+             )
+
+    assert [%{"type" => "reasoning", "id" => "rs_9", "summary" => []}, %{"type" => "message"}] =
+             encoded.body["input"]
+  end
+
+  test "a raw reasoning item at the end of a turn is refused" do
+    item = %{"type" => "reasoning", "id" => "rs_9", "summary" => []}
 
     assert {:error, %Error{kind: :validation, message: message}} =
              Responses.validate_request(
@@ -487,14 +510,18 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
                  messages: [
                    %Message{
                      role: :assistant,
-                     content: [%Content.Raw{type: "reasoning", data: item}]
+                     content: [
+                       %Content.Text{text: "hi"},
+                       %Content.Raw{type: "reasoning", data: item}
+                     ]
                    }
                  ]
                ),
                %Config{}
              )
 
-    assert message =~ "reasoning: %LlmCall.Reasoning{summary: :auto}"
+    assert message =~
+             "messages[0] carries a reasoning item with no message or tool call after it"
   end
 
   test "a raw additional_tools item is encoded verbatim, in order" do

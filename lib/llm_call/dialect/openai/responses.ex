@@ -25,9 +25,11 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   with a reasoning item is refused, because the wire rejects a reasoning item with
   no message or function call after it. `summary` is rebuilt from the part's text as
   a single entry, so a response whose summary had several comes back as one. An item
-  whose summary text is empty decodes as `%Content.Raw{type: "reasoning"}` and cannot
-  be replayed; ask for a summary with `reasoning: %LlmCall.Reasoning{summary: :auto}`
-  to get a replayable part.
+  whose summary text is empty decodes as `%Content.Raw{type: "reasoning"}` and goes
+  back verbatim, so a summary is not a precondition for replaying reasoning. A raw
+  part is the escape hatch for input items the IR does not model: it needs a binary
+  `"type"` inside `data` and must be JSON-encodable, and it becomes one `input`
+  element in the order the part appears.
 
   An assistant turn goes back as an easy-input message — `{"type": "message",
   "role": "assistant", "content": [{"type": "input_text", …}]}` — because the
@@ -490,6 +492,10 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     :reasoning
   end
 
+  defp assistant_item_kind(%Content.Raw{data: %{"type" => "reasoning"}}) do
+    :reasoning
+  end
+
   defp assistant_item_kind(%ToolCall{}) do
     :function_call
   end
@@ -542,13 +548,6 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   defp validate_part_shape(:assistant, %ToolCall{} = call, json),
     do: Helpers.validate_tool_call_arguments(call, @codec, json)
-
-  defp validate_part_shape(_role, %Content.Raw{type: "reasoning"}, _json) do
-    Helpers.error(
-      @codec,
-      "a reasoning item with no summary text cannot be replayed; ask for one with reasoning: %LlmCall.Reasoning{summary: :auto}"
-    )
-  end
 
   defp validate_part_shape(_role, %Content.Raw{data: %{"type" => type} = data}, json)
        when is_binary(type) do

@@ -568,10 +568,9 @@ entry — a response whose summary had several comes back as one. The item also 
 something after it: an assistant turn that would end with a reasoning item is refused
 on Responses, because the wire rejects a reasoning item with no message or function
 call after it. An item whose summary text is empty decodes as
-`%Content.Raw{type: "reasoning"}` and cannot be replayed;
-`reasoning: %LlmCall.Reasoning{summary: :auto}` asks for a summary, which is what
-makes the part replayable. Each row of the table removes one field, and the last
-removes both. Anthropic rejects an unsigned thinking
+`%Content.Raw{type: "reasoning"}` and goes back verbatim, so a summary is not a
+precondition for replaying reasoning. Each row of the table removes one field, and
+the last removes both. Anthropic rejects an unsigned thinking
 block because its API does. Gemini accepts an unsigned one because its API only
 requires a signature where a tool call follows the thought.
 

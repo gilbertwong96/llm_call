@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Changed
+
+- A Responses reasoning item whose summary text is empty is now replayable: it decodes
+  as `%Content.Raw{type: "reasoning"}`, which the request side accepts and sends back
+  verbatim, so `reasoning: %LlmCall.Reasoning{summary: :auto}` is no longer what makes a
+  reasoning part replayable.
+
 ## 0.9.0 - 2026-12-08
 
 ### Added
