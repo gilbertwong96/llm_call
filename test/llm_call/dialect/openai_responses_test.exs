@@ -1430,8 +1430,76 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
         Fx.completed()
       ])
 
+    assert [%StreamDelta.Thinking{text: "Checked the weather", id: "rs_1", signature: "enc_1"}] =
+             thinking_deltas(events)
+
     assert [%Content.Thinking{text: "Checked the weather", id: "rs_1", signature: "enc_1"}] =
              fold(events)
+  end
+
+  test "an empty delta at a part boundary does not swallow the item's text" do
+    item =
+      Fx.reasoning_item(
+        summary: [
+          %{"type" => "summary_text", "text" => ""},
+          %{"type" => "summary_text", "text" => "Checked the weather"}
+        ]
+      )
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("", 0, summary_index: 0),
+        Fx.reasoning_delta("", 0, summary_index: 1),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert [%StreamDelta.Thinking{text: "\nChecked the weather", id: "rs_1", signature: "enc_1"}] =
+             thinking_deltas(events)
+
+    assert [%Content.Thinking{text: "\nChecked the weather"}] = fold(events)
+  end
+
+  test "an empty final part still marks the boundary the decoder marks" do
+    item =
+      Fx.reasoning_item(
+        summary: [
+          %{"type" => "summary_text", "text" => "a"},
+          %{"type" => "summary_text", "text" => ""}
+        ]
+      )
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_delta("", 0, summary_index: 1),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert {:ok, %{content: [%Content.Thinking{text: decoded}]}} =
+             Responses.decode_response(%{"output" => [item], "status" => "completed"}, %Config{})
+
+    assert decoded == "a\n"
+    assert [%Content.Thinking{text: "a\n"}] = fold(events)
+  end
+
+  test "an empty-summary item with empty deltas across parts stays verbatim" do
+    item = Fx.reasoning_item(summary: [])
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("", 0, summary_index: 0),
+        Fx.reasoning_delta("", 0, summary_index: 1),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert thinking_deltas(events) == []
+    assert [%Content.Raw{type: "reasoning", data: ^item}] = fold(events)
   end
 
   test "an empty-summary item whose text never streamed does not become an empty summary" do

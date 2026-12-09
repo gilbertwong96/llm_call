@@ -1192,11 +1192,10 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp map_or_empty(_value), do: %{}
 
   # Both reasoning delta events carry the same fragment shape, so they share the
-  # guard and the event they build. A delta that opens a new part of the same kind is
-  # separated by a newline, the way the decoder joins the parts of a summary. An empty
-  # delta says nothing a caller could fold, so it emits no event and leaves the item's
-  # own text to reach the block at `output_item.done`; it still records its part, so the
-  # boundary after it is the same boundary the decoder marks.
+  # guard and the event they build. Each part change marks one newline: the way the
+  # decoder joins the parts of a summary. The mark is held until there is text to carry
+  # it, so an empty delta emits no event and can neither fold into a block of its own nor
+  # swallow the item's own text at `output_item.done`.
   defp thinking_delta(term, config, state) do
     case term["delta"] do
       text when is_binary(text) ->
@@ -1205,26 +1204,27 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
         data = StreamState.data(state)
         entry = reasoning_entry(data, index)
-        emitted = if(part_boundary?(entry, kind, part), do: "\n" <> text, else: text)
+        pending = entry.pending + if(part_boundary?(entry, kind, part), do: 1, else: 0)
 
         data =
           put_reasoning(data, index, %{
             entry
-            | text?: entry.text? or emitted != "",
+            | text?: entry.text? or text != "",
+              pending: if(text == "", do: pending, else: 0),
               last: if(is_integer(part), do: {kind, part}, else: entry.last)
           })
 
         state = StreamState.new(__MODULE__, data)
 
-        delta = %StreamDelta.Thinking{
-          text: emitted,
-          signature: nil,
-          id: stream_token(term["item_id"])
-        }
-
-        if emitted == "" do
+        if text == "" do
           {:ok, [], state}
         else
+          delta = %StreamDelta.Thinking{
+            text: newlines(pending) <> text,
+            signature: nil,
+            id: stream_token(term["item_id"])
+          }
+
           {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)], state}
         end
 
@@ -1232,6 +1232,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
         {:error, invalid_response("reasoning delta is not a string: #{inspect(other)}")}
     end
   end
+
+  defp newlines(count), do: String.duplicate("\n", count)
 
   defp reasoning_part(%{"type" => "response.reasoning_summary_text.delta"} = term),
     do: {:summary, term["summary_index"]}
@@ -1281,8 +1283,11 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     end
   end
 
-  defp streamed_text(%{text?: true}, _text), do: ""
-  defp streamed_text(_entry, text), do: text
+  # With text streamed, the pending marks are all that is missing. Without it, the item's
+  # own text is the join of its own parts, so it already carries every separator.
+  defp streamed_text(entry, text) do
+    if entry.text?, do: newlines(entry.pending), else: text
+  end
 
   defp raw_event(item, %{text?: true}, index, term, config) do
     Helpers.event(:thinking_delta, index, terminal_delta(item, ""), term, config)
@@ -1301,7 +1306,7 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   end
 
   defp reasoning_entry(data, index) do
-    Map.get(data.reasoning, index, %{text?: false, last: nil, done?: false})
+    Map.get(data.reasoning, index, %{text?: false, pending: 0, last: nil, done?: false})
   end
 
   defp put_reasoning(data, index, entry) do

@@ -224,9 +224,10 @@ to read on this transport.
 A reasoning block spans several events. The text arrives incrementally, and a
 provider that signs its thinking blocks sends the signature in its own event, with
 an empty `text` — Anthropic on every block, Gemini on the thought parts before a
-function call. On the Responses wire the last delta also carries the item's `id` and its
-`encrypted_content`, which the next request needs. Keep all three when you fold the
-stream into an assistant turn, or the block cannot be replayed in the next request:
+function call. On the Responses wire the last thinking delta also carries the item's
+`id` and its `encrypted_content`, which the next request needs; it repeats the text
+only when the stream sent none. Keep all three when you fold the stream into an
+assistant turn, or the block cannot be replayed in the next request:
 
 ```elixir
 def merge(%LlmCall.Content.Thinking{} = block, %LlmCall.StreamDelta.Thinking{} = delta) do
@@ -238,6 +239,10 @@ def merge(%LlmCall.Content.Thinking{} = block, %LlmCall.StreamDelta.Thinking{} =
   }
 end
 ```
+
+A reasoning item the IR cannot model arrives as `%LlmCall.StreamDelta.Raw{}` on a
+`:message_delta` instead, when the stream sent no text for it; fold that one into
+`%LlmCall.Content.Raw{type: "reasoning", data: delta.data}` unchanged.
 
 ### Responses over WebSocket
 
