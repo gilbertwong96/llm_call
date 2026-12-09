@@ -29,7 +29,12 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   back verbatim, so a summary is not a precondition for replaying reasoning. A raw
   part is the escape hatch for input items the IR does not model: it needs a binary
   `"type"` inside `data` and must be JSON-encodable, and it becomes one `input`
-  element in the order the part appears.
+  element in the order the part appears. A message content part is not an input
+  item: an annotation, a refusal, or any other content part the decoder does not
+  model — labelled `content_part`, with the part's own type inside `data` — is
+  refused on the way back, so a transcript carrying a citation fails locally rather
+  than at the API. In a user turn the tool results are emitted first, as they always
+  were, and a raw item keeps its position among the message runs around it.
 
   An assistant turn goes back as an easy-input message — `{"type": "message",
   "role": "assistant", "content": [{"type": "input_text", …}]}` — because the
@@ -145,8 +150,11 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   end
 
   defp encode_message(%Message{role: :user, content: content}, json) do
-    with {:ok, groups} <- Helpers.map_ok(user_groups(content), &encode_user_group(&1, json)) do
-      {:ok, List.flatten(groups)}
+    {results, rest} = Enum.split_with(content, &is_struct(&1, ToolResult))
+
+    with {:ok, outputs} <- Helpers.map_ok(results, &encode_tool_result/1),
+         {:ok, groups} <- Helpers.map_ok(user_groups(rest), &encode_user_group(&1, json)) do
+      {:ok, outputs ++ List.flatten(groups)}
     end
   end
 
@@ -159,40 +167,19 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   defp user_groups(content) do
     Enum.chunk_by(content, fn
-      %ToolResult{} -> :item
       %Content.Raw{} -> :item
       _part -> :message
     end)
   end
 
-  defp encode_user_group([part | _] = parts, json) do
-    if item_part?(part) do
-      Helpers.map_ok(parts, &encode_user_item/1)
-    else
-      with {:ok, encoded} <- Helpers.map_ok(parts, &encode_input_part(&1, json)) do
-        {:ok, message_item("user", encoded)}
-      end
+  defp encode_user_group([%Content.Raw{} | _] = raws, _json) do
+    {:ok, Enum.map(raws, & &1.data)}
+  end
+
+  defp encode_user_group(parts, json) do
+    with {:ok, encoded} <- Helpers.map_ok(parts, &encode_input_part(&1, json)) do
+      {:ok, message_item("user", encoded)}
     end
-  end
-
-  defp item_part?(%ToolResult{}) do
-    true
-  end
-
-  defp item_part?(%Content.Raw{}) do
-    true
-  end
-
-  defp item_part?(_part) do
-    false
-  end
-
-  defp encode_user_item(%ToolResult{} = result) do
-    encode_tool_result(result)
-  end
-
-  defp encode_user_item(%Content.Raw{data: data}) do
-    {:ok, data}
   end
 
   defp assistant_groups(content) do
@@ -473,11 +460,9 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     end)
   end
 
-  defp dangling_reasoning?(%Message{role: :assistant, content: content}) when is_list(content) do
+  defp dangling_reasoning?(%Message{content: content}) when is_list(content) do
     content |> assistant_item_kinds() |> List.last() == :reasoning
   end
-
-  defp dangling_reasoning?(%Message{}), do: false
 
   defp assistant_item_kinds(content) do
     content
@@ -549,6 +534,10 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp validate_part_shape(:assistant, %ToolCall{} = call, json),
     do: Helpers.validate_tool_call_arguments(call, @codec, json)
 
+  defp validate_part_shape(_role, %Content.Raw{type: label}, _json)
+       when label in ["annotation", "refusal", "content_part"],
+       do: Helpers.error(@codec, "a message content part is not an input item")
+
   defp validate_part_shape(_role, %Content.Raw{data: %{"type" => type} = data}, json)
        when is_binary(type) do
     case LlmCall.JSON.encode(json, data) do
@@ -559,9 +548,6 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   defp validate_part_shape(_role, %Content.Raw{data: %{}}, _json),
     do: Helpers.error(@codec, "raw content requires an item type")
-
-  defp validate_part_shape(_role, %Content.Raw{}, _json),
-    do: Helpers.error(@codec, "raw content requires a map payload")
 
   defp validate_part_shape(_role, _part, _json),
     do: Helpers.error(@codec, "unsupported content part")
@@ -1018,7 +1004,7 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     do: {:ok, [%Content.Raw{type: "refusal", data: part}]}
 
   defp decode_message_part(%{"type" => type} = part) when is_binary(type),
-    do: {:ok, [%Content.Raw{type: type, data: part}]}
+    do: {:ok, [%Content.Raw{type: "content_part", data: part}]}
 
   defp decode_message_part(part),
     do: {:error, invalid_response("message content part is not an object: #{inspect(part)}")}

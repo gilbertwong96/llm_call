@@ -580,6 +580,14 @@ requires a signature where a tool call follows the thought.
 already contains the discriminator, so `type` stays a caller-side label. A block
 built by hand must therefore carry the discriminator inside `data`.
 
+On Responses a raw part is an input item only when it came from one: an unmodelled
+output item goes back as its own `input` element, verbatim, while a message content
+part — an annotation, a refusal, or any other part the decoder does not model, which
+is labelled `content_part` with the part's own type inside `data` — is refused,
+because a content-part discriminator is not an input item type. In a user turn the
+tool results are emitted first, as they always were, and a raw item keeps its
+position among the message runs around it.
+
 A `ToolCall` whose `arguments_error` is set is replayable too, and that is the
 only case where `raw_arguments` may be something other than a JSON object. A model
 does not always generate valid JSON; the decoder keeps the fragment and records

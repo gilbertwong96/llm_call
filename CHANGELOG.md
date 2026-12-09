@@ -11,7 +11,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A `%LlmCall.Content.Raw{}` in a Responses request is now encoded verbatim as an `input`
   element, in the order the part appears — the escape hatch for input items the IR does not
   model, such as `additional_tools`. An item needs a binary `"type"` inside `data` and must
-  be JSON-encodable; the Chat wire still refuses raw content.
+  be JSON-encodable; the Chat wire still refuses raw content. A message content part is not
+  an input item, so an annotation, a refusal or any other content part the decoder does not
+  model is refused on the way back rather than sent as an element the API rejects.
 
 ### Changed
 
@@ -19,6 +21,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as `%Content.Raw{type: "reasoning"}`, which the request side accepts and sends back
   verbatim, so `reasoning: %LlmCall.Reasoning{summary: :auto}` is no longer what makes a
   reasoning part replayable.
+- An unmodelled Responses message content part now decodes as
+  `%Content.Raw{type: "content_part", data: part}`, with the part's own type inside `data`;
+  it used to carry that type as the label.
+- In a Responses user turn the tool results are still emitted before the turn's message
+  item, whatever the order of the parts; a raw item keeps its position among the message
+  runs around it.
 
 ## 0.9.0 - 2026-12-08
 

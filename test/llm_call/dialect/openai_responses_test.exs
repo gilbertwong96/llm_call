@@ -629,6 +629,129 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
              encoded.body["input"]
   end
 
+  test "a decoded annotation is not an input item and is refused on the way back" do
+    assert {:ok, %{content: content}} =
+             Responses.decode_response(Fx.annotated_response(), %Config{})
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(
+               text_request(messages: [%Message{role: :assistant, content: content}]),
+               %Config{}
+             )
+
+    assert message =~ "a message content part is not an input item"
+  end
+
+  test "a decoded refusal is not an input item and is refused on the way back" do
+    payload = %{
+      "id" => "resp_5",
+      "model" => "o4-mini",
+      "status" => "completed",
+      "output" => [
+        %{
+          "type" => "message",
+          "id" => "m",
+          "role" => "assistant",
+          "content" => [%{"type" => "refusal", "refusal" => "I cannot"}]
+        }
+      ]
+    }
+
+    assert {:ok, %{content: content}} = Responses.decode_response(payload, %Config{})
+    assert [%Content.Raw{type: "refusal"}] = content
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(
+               text_request(messages: [%Message{role: :assistant, content: content}]),
+               %Config{}
+             )
+
+    assert message =~ "a message content part is not an input item"
+  end
+
+  test "an unmodelled message content part decodes as a content part and is refused" do
+    payload = %{
+      "id" => "resp_6",
+      "model" => "o4-mini",
+      "status" => "completed",
+      "output" => [
+        %{
+          "type" => "message",
+          "id" => "m",
+          "role" => "assistant",
+          "content" => [%{"type" => "audio", "data" => "AAA"}]
+        }
+      ]
+    }
+
+    assert {:ok, %{content: [%Content.Raw{type: "content_part", data: %{"type" => "audio"}}]}} =
+             Responses.decode_response(payload, %Config{})
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(
+               text_request(
+                 messages: [
+                   %Message{
+                     role: :assistant,
+                     content: [%Content.Raw{type: "content_part", data: %{"type" => "audio"}}]
+                   }
+                 ]
+               ),
+               %Config{}
+             )
+
+    assert message =~ "a message content part is not an input item"
+  end
+
+  test "a raw reasoning item at the end of a user turn is refused too" do
+    item = %{"type" => "reasoning", "id" => "rs_9", "summary" => []}
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(
+               text_request(
+                 messages: [
+                   %Message{
+                     role: :user,
+                     content: [
+                       %Content.Text{text: "hi"},
+                       %Content.Raw{type: "reasoning", data: item}
+                     ]
+                   }
+                 ]
+               ),
+               %Config{}
+             )
+
+    assert message =~ "messages[0] carries a reasoning item"
+  end
+
+  test "a user turn emits its tool results before its message, whatever the part order" do
+    input =
+      encode(
+        text_request(
+          messages: [
+            %Message{
+              role: :assistant,
+              content: [%ToolCall{id: "call_1", name: "f", arguments: %{}}]
+            },
+            %Message{
+              role: :user,
+              content: [
+                %Content.Text{text: "thanks"},
+                %ToolResult{call_id: "call_1", content: "42"}
+              ]
+            }
+          ]
+        )
+      ).body["input"]
+
+    assert [
+             %{"type" => "function_call"},
+             %{"type" => "function_call_output"},
+             %{"type" => "message", "role" => "user"}
+           ] = input
+  end
+
   test "unsupported canonical values are validation errors, never silent drops" do
     assert {:error, %Error{message: raw_message}} =
              Responses.validate_request(
