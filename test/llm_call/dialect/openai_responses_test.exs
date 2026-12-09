@@ -46,6 +46,52 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     events
   end
 
+  defp thinking_deltas(events) do
+    events
+    |> Enum.filter(&(&1.type == :thinking_delta))
+    |> Enum.map(& &1.delta)
+  end
+
+  defp fold(events) do
+    events
+    |> Enum.reduce([], &fold_event/2)
+    |> Enum.map(fn {_key, block} -> block end)
+  end
+
+  defp fold_event(%StreamEvent{type: :thinking_delta, index: index, delta: delta}, blocks) do
+    upsert(blocks, {:thinking, index}, fn
+      nil ->
+        %Content.Thinking{text: delta.text, signature: delta.signature, id: delta.id}
+
+      block ->
+        %{
+          block
+          | text: block.text <> delta.text,
+            signature: delta.signature || block.signature,
+            id: delta.id || block.id
+        }
+    end)
+  end
+
+  defp fold_event(
+         %StreamEvent{type: :text_delta, index: index, delta: %StreamDelta.Text{text: text}},
+         blocks
+       ) do
+    upsert(blocks, {:text, index}, fn
+      nil -> %Content.Text{text: text}
+      block -> %{block | text: block.text <> text}
+    end)
+  end
+
+  defp fold_event(_event, blocks), do: blocks
+
+  defp upsert(blocks, key, fun) do
+    case Enum.find_index(blocks, fn {existing, _block} -> existing == key end) do
+      nil -> blocks ++ [{key, fun.(nil)}]
+      at -> List.update_at(blocks, at, fn {existing, block} -> {existing, fun.(block)} end)
+    end
+  end
+
   test "a response.created whose response is not an object is rejected, not raised" do
     # An all-nil delta has to mean "the provider announced no identity". Degrading a malformed
     # payload to `%{}` would produce the same delta for a different fact, so the envelope is
@@ -1022,6 +1068,74 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
                delta: %StreamDelta.Thinking{text: " the weather"}
              }
            ] = Enum.filter(events, &(&1.type == :thinking_delta))
+  end
+
+  test "a streamed reasoning delta carries the item id, so the folded block replays" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.output_item_added(Fx.reasoning_item(), 0),
+        Fx.reasoning_delta("Checked"),
+        Fx.reasoning_delta(" the weather"),
+        Fx.output_item_added(%{"type" => "message", "role" => "assistant"}, 1),
+        Fx.content_part_added(%{"type" => "output_text"}, 1),
+        Fx.text_delta("It is sunny", 1),
+        Fx.completed()
+      ])
+
+    assert [
+             %Content.Thinking{text: "Checked the weather", id: "rs_1"},
+             %Content.Text{text: "It is sunny"}
+           ] = fold(events)
+
+    input =
+      encode(
+        text_request(
+          messages: [
+            %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+            %Message{role: :assistant, content: fold(events)}
+          ]
+        )
+      ).body["input"]
+
+    assert [_, %{"type" => "reasoning", "id" => "rs_1"}, _] = input
+  end
+
+  test "a raw reasoning text delta carries the item id too" do
+    events = stream_events([Fx.created(), Fx.reasoning_text_delta("why"), Fx.completed()])
+
+    assert [%StreamDelta.Thinking{text: "why", id: "rs_1"}] = thinking_deltas(events)
+  end
+
+  test "junk on item_id is nil, not a raise" do
+    for junk <- [42, %{}, "", []] do
+      events =
+        stream_events([Fx.created(), Fx.reasoning_delta("why", 0, item_id: junk), Fx.completed()])
+
+      assert [%StreamDelta.Thinking{id: nil}] = thinking_deltas(events)
+    end
+  end
+
+  test "a reasoning delta without an item id leaves the block refused on the way back" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("why", 0, item_id: nil),
+        Fx.output_item_added(%{"type" => "message", "role" => "assistant"}, 1),
+        Fx.content_part_added(%{"type" => "output_text"}, 1),
+        Fx.text_delta("answer", 1),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{id: nil}, %Content.Text{}] = fold(events)
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Responses.validate_request(
+               text_request(messages: [%Message{role: :assistant, content: fold(events)}]),
+               %Config{}
+             )
+
+    assert message =~ "reasoning items require an id to be replayed"
   end
 
   test "streamed failures and error events are typed errors" do

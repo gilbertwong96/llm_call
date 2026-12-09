@@ -198,12 +198,42 @@ defmodule LlmCall.Fixtures.OpenAIResponses do
     }
   end
 
-  def reasoning_delta(delta, index \\ 0) do
-    %{
-      "type" => "response.reasoning_summary_text.delta",
-      "output_index" => index,
-      "delta" => delta
-    }
+  def reasoning_delta(delta, index \\ 0, opts \\ []) do
+    Map.merge(
+      %{
+        "type" => "response.reasoning_summary_text.delta",
+        "output_index" => index,
+        "item_id" => "rs_1",
+        "summary_index" => 0,
+        "delta" => delta
+      },
+      Map.new(opts, fn {key, value} -> {to_string(key), value} end)
+    )
+  end
+
+  def reasoning_text_delta(delta, index \\ 0, opts \\ []) do
+    Map.merge(
+      %{
+        "type" => "response.reasoning_text.delta",
+        "output_index" => index,
+        "item_id" => "rs_1",
+        "content_index" => 0,
+        "delta" => delta
+      },
+      Map.new(opts, fn {key, value} -> {to_string(key), value} end)
+    )
+  end
+
+  def reasoning_item(opts \\ []) do
+    Map.merge(
+      %{
+        "type" => "reasoning",
+        "id" => "rs_1",
+        "summary" => [%{"type" => "summary_text", "text" => "Checked the weather"}],
+        "encrypted_content" => "enc_1"
+      },
+      Map.new(opts, fn {key, value} -> {to_string(key), value} end)
+    )
   end
 
   def completed(response \\ text_response()) do

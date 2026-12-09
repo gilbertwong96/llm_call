@@ -1157,7 +1157,11 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp thinking_delta(term, config, state) do
     case term["delta"] do
       text when is_binary(text) ->
-        delta = %StreamDelta.Thinking{text: text, signature: nil}
+        delta = %StreamDelta.Thinking{
+          text: text,
+          signature: nil,
+          id: stream_token(term["item_id"])
+        }
 
         {:ok,
          [
@@ -1174,6 +1178,9 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
         {:error, invalid_response("reasoning delta is not a string: #{inspect(other)}")}
     end
   end
+
+  defp stream_token(value) when is_binary(value) and value != "", do: value
+  defp stream_token(_value), do: nil
 
   defp invalid_response(message) do
     %Error{kind: :invalid_response, message: "openai_responses: " <> message}

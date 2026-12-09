@@ -36,16 +36,22 @@ defmodule LlmCall.StreamDelta.Thinking do
   event carries:
 
       def merge(%LlmCall.Content.Thinking{} = block, %__MODULE__{} = delta) do
-        %{block | text: block.text <> delta.text, signature: delta.signature || block.signature}
+        %{
+          block
+          | text: block.text <> delta.text,
+            signature: delta.signature || block.signature,
+            id: delta.id || block.id
+        }
       end
   """
 
   @type t :: %__MODULE__{
           text: String.t(),
-          signature: String.t() | nil
+          signature: String.t() | nil,
+          id: String.t() | nil
         }
 
-  defstruct [:text, :signature]
+  defstruct [:text, :signature, :id]
 end
 
 defmodule LlmCall.StreamDelta.MessageDelta do
