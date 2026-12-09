@@ -1453,6 +1453,70 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
            ] = events
   end
 
+  test "a streamed turn encodes back exactly like the same turn decoded without streaming" do
+    shapes = [
+      {"one summary part", Fx.reasoning_item(), [Fx.reasoning_delta("Checked the weather")]},
+      {"two summary parts",
+       Fx.reasoning_item(
+         summary: [
+           %{"type" => "summary_text", "text" => "a"},
+           %{"type" => "summary_text", "text" => "b"}
+         ]
+       ),
+       [
+         Fx.reasoning_delta("a", 0, summary_index: 0),
+         Fx.reasoning_delta("b", 0, summary_index: 1)
+       ]},
+      {"summary only at done", Fx.reasoning_item(), []},
+      {"empty summary", Fx.reasoning_item(summary: []), []}
+    ]
+
+    for {label, item, deltas} <- shapes do
+      streamed = encode(assistant_request(fold(stream_events(stream_chunks(item, deltas)))))
+      decoded = encode(assistant_request(decoded_content(item)))
+
+      assert streamed.body["input"] == decoded.body["input"], label
+    end
+  end
+
+  defp stream_chunks(item, deltas) do
+    [
+      Fx.created(),
+      Fx.output_item_added(item, 0),
+      deltas,
+      Fx.output_item_done(item, 0),
+      Fx.output_item_added(%{"type" => "message", "role" => "assistant"}, 1),
+      Fx.content_part_added(%{"type" => "output_text"}, 1),
+      Fx.text_delta("It is sunny", 1),
+      Fx.completed()
+    ]
+    |> List.flatten()
+  end
+
+  defp decoded_content(item) do
+    message =
+      Fx.message_item("msg_1", [
+        %{"type" => "output_text", "text" => "It is sunny", "annotations" => []}
+      ])
+
+    assert {:ok, %{content: content}} =
+             Responses.decode_response(
+               %{"output" => [item, message], "status" => "completed"},
+               %Config{}
+             )
+
+    content
+  end
+
+  defp assistant_request(content) do
+    text_request(
+      messages: [
+        %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+        %Message{role: :assistant, content: content}
+      ]
+    )
+  end
+
   test "streamed failures and error events are typed errors" do
     assert {:ok, state} = Responses.init_stream(text_request(), %Config{})
 
