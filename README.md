@@ -224,12 +224,18 @@ to read on this transport.
 A reasoning block spans several events. The text arrives incrementally, and a
 provider that signs its thinking blocks sends the signature in its own event, with
 an empty `text` — Anthropic on every block, Gemini on the thought parts before a
-function call. Keep both when you fold the stream into an assistant turn, or the
-block cannot be replayed in the next request:
+function call. On the Responses wire the last delta also carries the item's `id` and its
+`encrypted_content`, which the next request needs. Keep all three when you fold the
+stream into an assistant turn, or the block cannot be replayed in the next request:
 
 ```elixir
 def merge(%LlmCall.Content.Thinking{} = block, %LlmCall.StreamDelta.Thinking{} = delta) do
-  %{block | text: block.text <> delta.text, signature: delta.signature || block.signature}
+  %{
+    block
+    | text: block.text <> delta.text,
+      signature: delta.signature || block.signature,
+      id: delta.id || block.id
+  }
 end
 ```
 

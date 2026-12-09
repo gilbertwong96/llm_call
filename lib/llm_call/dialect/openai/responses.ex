@@ -44,6 +44,14 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   `text` is a reserved envelope key, since `format` is derived from `output`; the
   documented `text.verbosity` knob is therefore not reachable from
   `provider_options`. A tool's `parameters` and `strict` are only sent when set.
+
+  A streamed reasoning item completes at `response.output_item.done`, which is the
+  authority for the item: every thinking delta carries the item's `id`, and that one
+  last delta carries its `encrypted_content` too, with an empty `text` when the stream
+  already sent the text and the item's own text when it did not. An item the IR cannot
+  model — one whose summary text is empty — goes back verbatim as a
+  `%StreamDelta.Raw{}` `:message_delta` instead, so folding a stream yields what
+  decoding the same turn without streaming yields.
   """
 
   @path "/v1/responses"
@@ -1227,35 +1235,45 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   # model goes back verbatim, as a raw delta, when the stream sent no text for it.
   defp reasoning_done(term, config, state) do
     data = StreamState.data(state)
-    item = map_or_empty(term["item"])
     index = Helpers.index(term["output_index"])
     entry = reasoning_entry(data, index)
 
     if entry.done? do
       {:ok, [], state}
     else
+      item = map_or_empty(term["item"])
       data = put_reasoning(data, index, %{entry | done?: true})
+      terminal = terminal_event(item, entry, index, term, config)
 
-      case decode_reasoning_item(item) do
-        {:ok, [%Content.Thinking{text: text}]} ->
-          delta = terminal_delta(item, if(entry.text?, do: "", else: text))
-
-          {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
-           StreamState.new(__MODULE__, data)}
-
-        {:ok, [%Content.Raw{}]} when entry.text? ->
-          delta = terminal_delta(item, "")
-
-          {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
-           StreamState.new(__MODULE__, data)}
-
-        {:ok, [%Content.Raw{}]} ->
-          raw = %StreamDelta.Raw{data: item}
-
-          {:ok, [Helpers.event(:message_delta, index, raw, term, config)],
-           StreamState.new(__MODULE__, data)}
-      end
+      {:ok, [terminal], StreamState.new(__MODULE__, data)}
     end
+  end
+
+  defp terminal_event(item, entry, index, term, config) do
+    case decode_reasoning_item(item) do
+      {:ok, [%Content.Thinking{text: text}]} ->
+        Helpers.event(
+          :thinking_delta,
+          index,
+          terminal_delta(item, streamed_text(entry, text)),
+          term,
+          config
+        )
+
+      {:ok, [%Content.Raw{}]} ->
+        raw_event(item, entry, index, term, config)
+    end
+  end
+
+  defp streamed_text(%{text?: true}, _text), do: ""
+  defp streamed_text(_entry, text), do: text
+
+  defp raw_event(item, %{text?: true}, index, term, config) do
+    Helpers.event(:thinking_delta, index, terminal_delta(item, ""), term, config)
+  end
+
+  defp raw_event(item, _entry, index, term, config) do
+    Helpers.event(:message_delta, index, %StreamDelta.Raw{data: item}, term, config)
   end
 
   defp terminal_delta(item, text) do

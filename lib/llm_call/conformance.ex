@@ -210,7 +210,8 @@ defmodule LlmCall.Conformance do
   delta of that module and nothing else — `:text_delta` → `StreamDelta.Text`, and so on,
   including `:message_start` → `StreamDelta.MessageStart` whose `id` and `model` are strings
   or `nil`. A `:message_delta` may carry `StreamDelta.Raw` for an unmapped provider field,
-  which is how a codec preserves unknown data. The remaining structural events (`:content_start`,
+  which is how a codec preserves unknown data, and for a whole item a codec keeps verbatim
+  so a caller can replay it. The remaining structural events (`:content_start`,
   `:content_stop`, `:message_stop`) carry none.
   """
   @spec assert_stream_event(StreamEvent.t() | term(), String.t()) :: :ok

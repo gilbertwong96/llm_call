@@ -271,8 +271,16 @@ resumed session has to send to continue the turn it came from.
   is empty — the latter decodes as `%Content.Raw{}`, and asking for
   `reasoning: %LlmCall.Reasoning{summary: :auto}` is what makes the part replayable.
 
-Not in it: streaming on Responses. `StreamDelta.Thinking` carries no item id, so a block
-folded from a stream is refused on the next request with the same named error.
+Streaming is in it too. Every thinking delta carries the item's id, and
+`response.output_item.done` — the authority for the item — emits one terminal delta with
+the id and `encrypted_content`, and with the item's text when the stream sent none. An
+item whose summary text is empty goes back verbatim as a `%StreamDelta.Raw{}`, so a block
+folded from a stream encodes back the way the same turn decodes without streaming. A
+multi-part summary folds newline-joined, as the decoder joins it.
+
+Not in it: a streamed turn that sends both reasoning summary text and raw reasoning text
+for one item. The decoder prefers the summary there; the stream folds both as text,
+because reconciling them would mean buffering the turn.
 
 ## 10. Further operation families
 

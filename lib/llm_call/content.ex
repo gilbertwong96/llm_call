@@ -46,7 +46,7 @@ defmodule LlmCall.Content.Thinking do
   and nothing derives from it.
 
   A streamed block arrives as more than one event; see
-  `LlmCall.StreamDelta.Thinking`.
+  `LlmCall.StreamDelta.Thinking`, whose `id` carries the block's identifier.
   """
 
   @type t :: %__MODULE__{text: String.t(), signature: String.t() | nil, id: String.t() | nil}
