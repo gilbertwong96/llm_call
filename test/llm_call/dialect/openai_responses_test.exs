@@ -1516,6 +1516,73 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert [%Content.Raw{type: "reasoning", data: ^item}] = fold(events)
   end
 
+  test "a summary part that goes backwards is refused by name" do
+    {:ok, state} = Responses.init_stream(text_request(), %Config{})
+
+    assert {:ok, _events, state} =
+             Responses.decode_stream_event(
+               Fx.reasoning_delta("a", 0, summary_index: 1),
+               %Config{},
+               state
+             )
+
+    assert {:error, %Error{kind: :invalid_response, message: message}} =
+             Responses.decode_stream_event(
+               Fx.reasoning_delta("b", 0, summary_index: 0),
+               %Config{},
+               state
+             )
+
+    assert message =~ "summary part 0 arrived after part 1"
+  end
+
+  test "a reasoning text part that goes backwards is refused by name" do
+    {:ok, state} = Responses.init_stream(text_request(), %Config{})
+
+    assert {:ok, _events, state} =
+             Responses.decode_stream_event(
+               Fx.reasoning_text_delta("a", 0, content_index: 1),
+               %Config{},
+               state
+             )
+
+    assert {:error, %Error{kind: :invalid_response, message: message}} =
+             Responses.decode_stream_event(
+               Fx.reasoning_text_delta("b", 0, content_index: 0),
+               %Config{},
+               state
+             )
+
+    assert message =~ "reasoning text part 0 arrived after part 1"
+  end
+
+  test "repeating a part index and moving forward are both accepted" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_delta("b", 0, summary_index: 0),
+        Fx.reasoning_delta("c", 0, summary_index: 1),
+        Fx.reasoning_delta("d", 0, summary_index: 2),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "ab\nc\nd"}] = fold(events)
+  end
+
+  test "a part index the provider omits is never compared for order" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 2),
+        Fx.reasoning_delta("b", 0, summary_index: nil),
+        Fx.reasoning_delta("c", 0, summary_index: nil),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "abc"}] = fold(events)
+  end
+
   test "reasoning done-text events emit nothing" do
     events =
       stream_events([

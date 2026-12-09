@@ -1199,41 +1199,71 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp thinking_delta(term, config, state) do
     case term["delta"] do
       text when is_binary(text) ->
-        index = Helpers.index(term["output_index"])
-        {kind, part} = reasoning_part(term)
-
-        data = StreamState.data(state)
-        entry = reasoning_entry(data, index)
-        pending = entry.pending + if(part_boundary?(entry, kind, part), do: 1, else: 0)
-
-        data =
-          put_reasoning(data, index, %{
-            entry
-            | text?: entry.text? or text != "",
-              pending: if(text == "", do: pending, else: 0),
-              last: if(is_integer(part), do: {kind, part}, else: entry.last)
-          })
-
-        state = StreamState.new(__MODULE__, data)
-
-        if text == "" do
-          {:ok, [], state}
-        else
-          delta = %StreamDelta.Thinking{
-            text: newlines(pending) <> text,
-            signature: nil,
-            id: stream_token(term["item_id"])
-          }
-
-          {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)], state}
-        end
+        reasoning_delta(term, text, config, state)
 
       other ->
         {:error, invalid_response("reasoning delta is not a string: #{inspect(other)}")}
     end
   end
 
+  defp reasoning_delta(term, text, config, state) do
+    index = Helpers.index(term["output_index"])
+    {kind, part} = reasoning_part(term)
+    data = StreamState.data(state)
+    entry = reasoning_entry(data, index)
+
+    if out_of_order?(entry, kind, part) do
+      {:error,
+       invalid_response(
+         "#{part_label(kind)} #{part} arrived after part #{previous_part(entry, kind)}"
+       )}
+    else
+      emit_thinking(term, text, config, {data, entry, index}, {kind, part})
+    end
+  end
+
+  defp emit_thinking(term, text, config, {data, entry, index}, {kind, part}) do
+    pending = entry.pending + if(part_boundary?(entry, kind, part), do: 1, else: 0)
+
+    data =
+      put_reasoning(data, index, %{
+        entry
+        | text?: entry.text? or text != "",
+          pending: if(text == "", do: pending, else: 0),
+          last: if(is_integer(part), do: {kind, part}, else: entry.last)
+      })
+
+    state = StreamState.new(__MODULE__, data)
+
+    if text == "" do
+      {:ok, [], state}
+    else
+      delta = %StreamDelta.Thinking{
+        text: newlines(pending) <> text,
+        signature: nil,
+        id: stream_token(term["item_id"])
+      }
+
+      {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)], state}
+    end
+  end
+
   defp newlines(count), do: String.duplicate("\n", count)
+
+  # Parts of one reasoning item are append-only on the wire, as the official SDKs assume:
+  # a part index that goes backwards means the transcript cannot be folded in order, so it
+  # is refused by name rather than folded into text the provider never sent.
+  defp out_of_order?(%{last: {kind, previous}}, kind, part)
+       when is_integer(previous) and is_integer(part),
+       do: part < previous
+
+  defp out_of_order?(_entry, _kind, _part), do: false
+
+  defp previous_part(%{last: {kind, previous}}, kind), do: previous
+  defp previous_part(_entry, _kind), do: nil
+
+  defp part_label(:summary), do: "summary part"
+  defp part_label(:content), do: "reasoning text part"
 
   defp reasoning_part(%{"type" => "response.reasoning_summary_text.delta"} = term),
     do: {:summary, term["summary_index"]}

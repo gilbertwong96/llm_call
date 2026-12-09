@@ -23,6 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A streamed Responses reasoning item whose part index goes backwards is now a named
+  `:invalid_response` instead of text folded out of the order the provider sent. Parts are
+  append-only on the wire, which is what the official SDKs assume.
 - A streamed reasoning item whose text arrives only as `response.reasoning_text.delta`
   folds into `%LlmCall.Content.Thinking{}` and goes back as one `summary` entry, while
   decoding the same item without streaming yields `%Content.Raw{}` with its `content`

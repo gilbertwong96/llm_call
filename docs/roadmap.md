@@ -277,7 +277,8 @@ the id and `encrypted_content`, and with the item's text when the stream sent no
 item whose summary text is empty goes back verbatim as a `%StreamDelta.Raw{}` when the
 stream sent no text for it, so a block folded from a stream encodes back the way the
 same turn decodes without streaming. A multi-part summary folds newline-joined, as the
-decoder joins it.
+decoder joins it; a provider that sends the parts out of order is refused by name rather
+than folded out of order, which is the rule the official SDKs assume.
 
 Not in it: an item whose only text arrives as raw reasoning text
 (`response.reasoning_text.delta`, empty summary). Decoded without streaming it stays
