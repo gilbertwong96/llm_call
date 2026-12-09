@@ -83,6 +83,13 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     end)
   end
 
+  defp fold_event(
+         %StreamEvent{type: :message_delta, delta: %StreamDelta.Raw{data: data}},
+         blocks
+       ) do
+    blocks ++ [{{:raw, length(blocks)}, %Content.Raw{type: "reasoning", data: data}}]
+  end
+
   defp fold_event(_event, blocks), do: blocks
 
   defp upsert(blocks, key, fun) do
@@ -1291,6 +1298,78 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
              %StreamEvent{type: :message_delta, delta: %StreamDelta.MessageDelta{}},
              %StreamEvent{type: :message_stop}
            ] = events
+  end
+
+  test "an empty-summary reasoning item that streamed nothing arrives verbatim" do
+    item = Fx.reasoning_item(summary: [])
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.output_item_added(item, 0),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert [%StreamEvent{type: :message_delta, index: 0, delta: %StreamDelta.Raw{data: ^item}}] =
+             Enum.filter(events, &match?(%StreamDelta.Raw{}, &1.delta))
+  end
+
+  test "the terminal raw event keeps the output index of its item" do
+    item = Fx.reasoning_item(summary: [])
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.output_item_done(item, 2),
+        Fx.completed()
+      ])
+
+    assert [%StreamEvent{type: :message_delta, index: 2, delta: %StreamDelta.Raw{}}] =
+             Enum.filter(events, &match?(%StreamDelta.Raw{}, &1.delta))
+  end
+
+  test "a verbatim reasoning item folds into raw content and encodes back as it arrived" do
+    item = Fx.reasoning_item(summary: [])
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.output_item_done(item, 0),
+        Fx.output_item_added(%{"type" => "message", "role" => "assistant"}, 1),
+        Fx.content_part_added(%{"type" => "output_text"}, 1),
+        Fx.text_delta("It is sunny", 1),
+        Fx.completed()
+      ])
+
+    assert [%Content.Raw{type: "reasoning", data: ^item}, %Content.Text{}] = fold(events)
+
+    input =
+      encode(
+        text_request(
+          messages: [
+            %Message{role: :user, content: [%Content.Text{text: "Hello"}]},
+            %Message{role: :assistant, content: fold(events)}
+          ]
+        )
+      ).body["input"]
+
+    assert [_, ^item, _] = input
+  end
+
+  test "an empty-summary item keeps the text that was streamed for it" do
+    item = Fx.reasoning_item(summary: [])
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("why"),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "why", id: "rs_1", signature: "enc_1"}] = fold(events)
+    refute Enum.any?(events, &match?(%StreamDelta.Raw{}, &1.delta))
   end
 
   test "streamed failures and error events are typed errors" do

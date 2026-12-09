@@ -1185,7 +1185,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   # The completed item is the authority for a reasoning item: it carries the id and the
   # final `encrypted_content`, and the text when the stream sent none. One item gets one
-  # terminal event, so a repeated `output_item.done` adds nothing.
+  # terminal event, so a repeated `output_item.done` adds nothing. An item the IR cannot
+  # model goes back verbatim, as a raw delta, when the stream sent no text for it.
   defp reasoning_done(term, config, state) do
     data = StreamState.data(state)
     item = map_or_empty(term["item"])
@@ -1199,19 +1200,32 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
       case decode_reasoning_item(item) do
         {:ok, [%Content.Thinking{text: text}]} ->
-          delta = %StreamDelta.Thinking{
-            text: if(entry.text?, do: "", else: text),
-            signature: stream_token(item["encrypted_content"]),
-            id: stream_token(item["id"])
-          }
+          delta = terminal_delta(item, if(entry.text?, do: "", else: text))
+
+          {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
+           StreamState.new(__MODULE__, data)}
+
+        {:ok, [%Content.Raw{}]} when entry.text? ->
+          delta = terminal_delta(item, "")
 
           {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
            StreamState.new(__MODULE__, data)}
 
         {:ok, [%Content.Raw{}]} ->
-          {:ok, [], StreamState.new(__MODULE__, data)}
+          raw = %StreamDelta.Raw{data: item}
+
+          {:ok, [Helpers.event(:message_delta, index, raw, term, config)],
+           StreamState.new(__MODULE__, data)}
       end
     end
+  end
+
+  defp terminal_delta(item, text) do
+    %StreamDelta.Thinking{
+      text: text,
+      signature: stream_token(item["encrypted_content"]),
+      id: stream_token(item["id"])
+    }
   end
 
   defp reasoning_entry(data, index) do
