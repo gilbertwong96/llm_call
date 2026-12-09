@@ -335,7 +335,10 @@ defmodule LlmCall.Codec.Conformance do
   defp replay_assistant_message(:raw, _label) do
     %Message{
       role: :assistant,
-      content: [%Content.Raw{type: "reasoning", data: %{"type" => "reasoning"}}]
+      content: [
+        %Content.Raw{type: "reasoning", data: %{"type" => "reasoning"}},
+        %Content.Text{text: "answer"}
+      ]
     }
   end
 

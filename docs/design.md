@@ -555,11 +555,13 @@ contract. The answers differ because the request shapes do:
 | `Content.Thinking` with `id`, without `signature` | yes | yes | rejected | yes |
 | `Content.Thinking` with `signature`, without `id` | yes | rejected | yes | yes |
 | `Content.Thinking` without either | yes | rejected | rejected | yes |
-| `Content.Raw` | rejected | rejected | yes | yes |
+| `Content.Raw` | rejected | yes | yes | yes |
 
 "Rejected" is a `:validation` error that names the part, never a silent drop.
-OpenAI's request bodies are closed sets, so no provider-specific block can go back
-in. A thinking block goes back where the wire has a field for it: Chat writes the
+OpenAI's Chat wire is a closed set, so no provider-specific block can go back in
+there; Responses takes one raw item per part as an `input` element, which needs a
+binary `"type"` inside `data` and must be JSON-encodable. A thinking block goes back
+where the wire has a field for it: Chat writes the
 message's thinking texts into one `reasoning_content` string and needs neither
 `signature` nor `id`; Responses rebuilds the typed `reasoning` item in the order the
 parts were decoded, so it needs the `id` its API requires, sends `encrypted_content`

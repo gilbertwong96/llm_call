@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- A `%LlmCall.Content.Raw{}` in a Responses request is now encoded verbatim as an `input`
+  element, in the order the part appears — the escape hatch for input items the IR does not
+  model, such as `additional_tools`. An item needs a binary `"type"` inside `data` and must
+  be JSON-encodable; the Chat wire still refuses raw content.
+
 ### Changed
 
 - A Responses reasoning item whose summary text is empty is now replayable: it decodes

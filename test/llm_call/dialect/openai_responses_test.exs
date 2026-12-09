@@ -583,6 +583,52 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     end
   end
 
+  test "an output item the decoder does not model round-trips through encode" do
+    item = %{
+      "type" => "web_search_call",
+      "id" => "ws_1",
+      "status" => "completed",
+      "action" => %{"type" => "search", "query" => "elixir"}
+    }
+
+    payload = %{
+      "id" => "resp_4",
+      "model" => "o4-mini",
+      "status" => "completed",
+      "output" => [
+        item,
+        %{
+          "type" => "message",
+          "id" => "m",
+          "role" => "assistant",
+          "content" => [%{"type" => "output_text", "text" => "hi", "annotations" => []}]
+        }
+      ]
+    }
+
+    assert {:ok, %{content: [%Content.Raw{type: "web_search_call", data: ^item} | _]}} =
+             Responses.decode_response(payload, %Config{})
+
+    assert {:ok, encoded} =
+             Responses.encode_request(
+               text_request(
+                 messages: [
+                   %Message{
+                     role: :assistant,
+                     content: [
+                       %Content.Raw{type: "web_search_call", data: item},
+                       %Content.Text{text: "hi"}
+                     ]
+                   }
+                 ]
+               ),
+               %Config{}
+             )
+
+    assert [%{"type" => "web_search_call", "action" => %{"query" => "elixir"}}, _] =
+             encoded.body["input"]
+  end
+
   test "unsupported canonical values are validation errors, never silent drops" do
     assert {:error, %Error{message: raw_message}} =
              Responses.validate_request(

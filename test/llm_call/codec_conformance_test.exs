@@ -431,7 +431,7 @@ defmodule LlmCall.CodecConformanceTest do
       thinking_without_signature: :ok,
       thinking_without_id: :rejected,
       thinking_without_signature_or_id: :rejected,
-      raw: :rejected
+      raw: :ok
     ]
   end
 
