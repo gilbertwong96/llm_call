@@ -1372,6 +1372,55 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     refute Enum.any?(events, &match?(%StreamDelta.Raw{}, &1.delta))
   end
 
+  test "two summary parts fold to the text the decoder produces" do
+    item =
+      Fx.reasoning_item(
+        summary: [
+          %{"type" => "summary_text", "text" => "a"},
+          %{"type" => "summary_text", "text" => "b"}
+        ]
+      )
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_delta("b", 0, summary_index: 1),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert {:ok, %{content: [%Content.Thinking{text: decoded}]}} =
+             Responses.decode_response(%{"output" => [item], "status" => "completed"}, %Config{})
+
+    assert [%Content.Thinking{text: "a\nb"}] = fold(events)
+    assert decoded == "a\nb"
+  end
+
+  test "a part index the provider omits never invents a newline" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: nil),
+        Fx.reasoning_delta("b", 0, summary_index: nil),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "ab"}] = fold(events)
+  end
+
+  test "summary and raw reasoning text deltas get no newline between kinds" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_text_delta("b", 0, content_index: 0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "ab"}] = fold(events)
+  end
+
   test "streamed failures and error events are typed errors" do
     assert {:ok, state} = Responses.init_stream(text_request(), %Config{})
 

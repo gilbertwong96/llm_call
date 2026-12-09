@@ -1159,21 +1159,29 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   defp map_or_empty(_value), do: %{}
 
   # Both reasoning delta events carry the same fragment shape, so they share the
-  # guard and the event they build.
+  # guard and the event they build. A delta that opens a new part of the same kind is
+  # separated by a newline, the way the decoder joins the parts of a summary.
   defp thinking_delta(term, config, state) do
     case term["delta"] do
       text when is_binary(text) ->
         index = Helpers.index(term["output_index"])
+        {kind, part} = reasoning_part(term)
+
+        data = StreamState.data(state)
+        entry = reasoning_entry(data, index)
 
         delta = %StreamDelta.Thinking{
-          text: text,
+          text: if(part_boundary?(entry, kind, part), do: "\n" <> text, else: text),
           signature: nil,
           id: stream_token(term["item_id"])
         }
 
-        data = StreamState.data(state)
-        entry = reasoning_entry(data, index)
-        data = put_reasoning(data, index, %{entry | text?: true})
+        data =
+          put_reasoning(data, index, %{
+            entry
+            | text?: true,
+              last: if(is_integer(part), do: {kind, part}, else: entry.last)
+          })
 
         {:ok, [Helpers.event(:thinking_delta, index, delta, term, config)],
          StreamState.new(__MODULE__, data)}
@@ -1182,6 +1190,18 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
         {:error, invalid_response("reasoning delta is not a string: #{inspect(other)}")}
     end
   end
+
+  defp reasoning_part(%{"type" => "response.reasoning_summary_text.delta"} = term),
+    do: {:summary, term["summary_index"]}
+
+  defp reasoning_part(%{"type" => "response.reasoning_text.delta"} = term),
+    do: {:content, term["content_index"]}
+
+  defp part_boundary?(%{text?: true, last: {kind, previous}}, kind, part)
+       when is_integer(previous) and is_integer(part) and previous != part,
+       do: true
+
+  defp part_boundary?(_entry, _kind, _part), do: false
 
   # The completed item is the authority for a reasoning item: it carries the id and the
   # final `encrypted_content`, and the text when the stream sent none. One item gets one
