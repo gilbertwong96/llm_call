@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-09
+
 ### Added
 
 - A streamed Responses reasoning item is now replayable: every thinking delta carries
