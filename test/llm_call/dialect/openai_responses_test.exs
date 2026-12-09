@@ -1574,13 +1574,88 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     events =
       stream_events([
         Fx.created(),
-        Fx.reasoning_delta("a", 0, summary_index: 2),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
         Fx.reasoning_delta("b", 0, summary_index: nil),
         Fx.reasoning_delta("c", 0, summary_index: nil),
+        Fx.reasoning_delta("d", 0, summary_index: 1),
         Fx.completed()
       ])
 
-    assert [%Content.Thinking{text: "abc"}] = fold(events)
+    assert [%Content.Thinking{text: "abc\nd"}] = fold(events)
+  end
+
+  test "a summary that starts at a later part marks the separators it skipped" do
+    item =
+      Fx.reasoning_item(
+        summary: [
+          %{"type" => "summary_text", "text" => ""},
+          %{"type" => "summary_text", "text" => "Checked the weather"}
+        ]
+      )
+
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("Checked the weather", 0, summary_index: 1),
+        Fx.output_item_done(item, 0),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "\nChecked the weather"}] = fold(events)
+  end
+
+  test "an interleaved reasoning text delta does not lose the summary boundary" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_text_delta("b", 0, content_index: 0),
+        Fx.reasoning_delta("c", 0, summary_index: 1),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "ab\nc"}] = fold(events)
+  end
+
+  test "a part that goes backwards for one kind is refused after the other kind streamed" do
+    {:ok, state} = Responses.init_stream(text_request(), %Config{})
+
+    assert {:ok, _events, state} =
+             Responses.decode_stream_event(
+               Fx.reasoning_delta("x", 0, summary_index: 5),
+               %Config{},
+               state
+             )
+
+    assert {:ok, _events, state} =
+             Responses.decode_stream_event(
+               Fx.reasoning_text_delta("y", 0, content_index: 0),
+               %Config{},
+               state
+             )
+
+    assert {:error, %Error{kind: :invalid_response, message: message}} =
+             Responses.decode_stream_event(
+               Fx.reasoning_delta("z", 0, summary_index: 3),
+               %Config{},
+               state
+             )
+
+    assert message =~ "summary part 3 arrived after part 5"
+  end
+
+  test "a backwards empty delta is a no-op, not a dead stream" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("a", 0, summary_index: 0),
+        Fx.reasoning_delta("b", 0, summary_index: 1),
+        Fx.reasoning_delta("", 0, summary_index: 0),
+        Fx.reasoning_delta("c", 0, summary_index: 1),
+        Fx.completed()
+      ])
+
+    assert [%Content.Thinking{text: "a\nbc"}] = fold(events)
   end
 
   test "reasoning done-text events emit nothing" do
@@ -1690,8 +1765,10 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
         Fx.completed()
       ])
 
+    # The second item starts at part 0, so it gets no leading newline; if the bound state
+    # leaked from the first item, it would inherit that item's part 1.
     assert [
-             %Content.Thinking{text: "first"},
+             %Content.Thinking{text: "\nfirst"},
              %Content.Thinking{text: "second"}
            ] = fold(events)
   end

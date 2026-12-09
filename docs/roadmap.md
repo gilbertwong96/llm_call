@@ -266,10 +266,11 @@ resumed session has to send to continue the turn it came from.
   whose only part is thinking keeps `content: nil`.
 - Responses rebuilds the typed `reasoning` item from `id`, the part's text and
   `encrypted_content`, in the order the parts were decoded, so a turn that reasoned
-  before each tool call goes back the way it arrived. Two shapes it refuses rather than
-  forwards: a turn that would end with a reasoning item, and an item whose summary text
-  is empty — the latter decodes as `%Content.Raw{}`, and asking for
-  `reasoning: %LlmCall.Reasoning{summary: :auto}` is what makes the part replayable.
+  before each tool call goes back the way it arrived. One shape it refuses rather than
+  forwards: a turn that would end with a reasoning item. An item whose summary text is
+  empty decodes as `%Content.Raw{}` and goes back verbatim.
+
+## 10. Delivered in 0.10
 
 Streaming is in it too. Every thinking delta carries the item's id, and
 `response.output_item.done` — the authority for the item — emits one terminal delta with
@@ -277,8 +278,8 @@ the id and `encrypted_content`, and with the item's text when the stream sent no
 item whose summary text is empty goes back verbatim as a `%StreamDelta.Raw{}` when the
 stream sent no text for it, so a block folded from a stream encodes back the way the
 same turn decodes without streaming. A multi-part summary folds newline-joined, as the
-decoder joins it; a provider that sends the parts out of order is refused by name rather
-than folded out of order, which is the rule the official SDKs assume.
+decoder joins it; a provider that sends the parts of one kind out of order is refused by
+name rather than folded out of order, which is the rule the official SDKs assume.
 
 Not in it: an item whose only text arrives as raw reasoning text
 (`response.reasoning_text.delta`, empty summary). Decoded without streaming it stays
@@ -288,7 +289,7 @@ would mean buffering the turn. Nor is a turn that streams both summary text and 
 reasoning text for one item: the decoder prefers the summary there, and the stream folds
 both as text.
 
-## 10. Further operation families
+## 11. Further operation families
 
 0.1 ships two operation families — completion (`LlmCall.Codec`) and media generation
 with its long-running operations (`LlmCall.Media.Codec`) — plus the Responses

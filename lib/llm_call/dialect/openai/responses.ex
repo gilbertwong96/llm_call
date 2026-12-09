@@ -1211,29 +1211,38 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     {kind, part} = reasoning_part(term)
     data = StreamState.data(state)
     entry = reasoning_entry(data, index)
+    backwards? = out_of_order?(entry, kind, part)
 
-    if out_of_order?(entry, kind, part) do
-      {:error,
-       invalid_response(
-         "#{part_label(kind)} #{part} arrived after part #{previous_part(entry, kind)}"
-       )}
-    else
-      emit_thinking(term, text, config, {data, entry, index}, {kind, part})
+    cond do
+      # An empty delta carries nothing to fold, so a late one is a no-op rather than a
+      # reason to drop a stream that would have folded correctly.
+      backwards? and text == "" ->
+        {:ok, [], state}
+
+      backwards? ->
+        {:error,
+         invalid_response(
+           "#{part_label(kind)} #{part} arrived after part #{previous_part(entry, kind)}"
+         )}
+
+      true ->
+        emit_thinking(term, text, config, {data, entry, index}, {kind, part})
     end
   end
 
   defp emit_thinking(term, text, config, {data, entry, index}, {kind, part}) do
-    pending = entry.pending + if(part_boundary?(entry, kind, part), do: 1, else: 0)
+    pending = entry.pending + boundary_count(entry, kind, part)
 
-    data =
-      put_reasoning(data, index, %{
-        entry
-        | text?: entry.text? or text != "",
-          pending: if(text == "", do: pending, else: 0),
-          last: if(is_integer(part), do: {kind, part}, else: entry.last)
-      })
+    entry = %{
+      entry
+      | text?: entry.text? or text != "",
+        pending: if(text == "", do: pending, else: 0)
+    }
 
-    state = StreamState.new(__MODULE__, data)
+    entry =
+      if is_integer(part), do: %{entry | lasts: Map.put(entry.lasts, kind, part)}, else: entry
+
+    state = StreamState.new(__MODULE__, put_reasoning(data, index, entry))
 
     if text == "" do
       {:ok, [], state}
@@ -1250,17 +1259,32 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   defp newlines(count), do: String.duplicate("\n", count)
 
+  # The part index is the position in the item's own array, so the number of separators
+  # that precede a part is the index itself. Streaming starts partway in only when the
+  # earlier parts were empty and sent no delta; those still count, or the folded text
+  # drifts from what the decoder produces.
+  defp boundary_count(entry, kind, part) do
+    case {last_part(entry, kind), part} do
+      {nil, part} when is_integer(part) -> part
+      {previous, part} when is_integer(previous) and is_integer(part) and previous != part -> 1
+      _other -> 0
+    end
+  end
+
   # Parts of one reasoning item are append-only on the wire, as the official SDKs assume:
   # a part index that goes backwards means the transcript cannot be folded in order, so it
-  # is refused by name rather than folded into text the provider never sent.
-  defp out_of_order?(%{last: {kind, previous}}, kind, part)
-       when is_integer(previous) and is_integer(part),
-       do: part < previous
+  # is refused by name rather than folded into text the provider never sent. Each kind of
+  # reasoning text keeps its own order, so one cannot overwrite the other's.
+  defp out_of_order?(entry, kind, part) do
+    case {last_part(entry, kind), part} do
+      {previous, part} when is_integer(previous) and is_integer(part) -> part < previous
+      _other -> false
+    end
+  end
 
-  defp out_of_order?(_entry, _kind, _part), do: false
+  defp last_part(entry, kind), do: Map.get(entry.lasts, kind)
 
-  defp previous_part(%{last: {kind, previous}}, kind), do: previous
-  defp previous_part(_entry, _kind), do: nil
+  defp previous_part(entry, kind), do: last_part(entry, kind)
 
   defp part_label(:summary), do: "summary part"
   defp part_label(:content), do: "reasoning text part"
@@ -1270,12 +1294,6 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
 
   defp reasoning_part(%{"type" => "response.reasoning_text.delta"} = term),
     do: {:content, term["content_index"]}
-
-  defp part_boundary?(%{last: {kind, previous}}, kind, part)
-       when is_integer(previous) and is_integer(part) and previous != part,
-       do: true
-
-  defp part_boundary?(_entry, _kind, _part), do: false
 
   # The completed item is the authority for a reasoning item: it carries the id and the
   # final `encrypted_content`, and the text when the stream sent none. One item gets one
@@ -1336,7 +1354,7 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
   end
 
   defp reasoning_entry(data, index) do
-    Map.get(data.reasoning, index, %{text?: false, pending: 0, last: nil, done?: false})
+    Map.get(data.reasoning, index, %{text?: false, pending: 0, lasts: %{}, done?: false})
   end
 
   defp put_reasoning(data, index, entry) do

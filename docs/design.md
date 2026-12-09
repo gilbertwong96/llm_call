@@ -1711,7 +1711,7 @@ supplies, and the suite proves four things beyond the happy path:
     listed as an ignored envelope/echo field, and never raises; an absent field is
     `nil`/`:unknown`, never a fabricated value;
   - stream deltas: the same audit over chunks, so every `StreamDelta` field
-    (`text`, `thinking`/`signature`, tool-call `id`/`name`/`arguments`/`index`,
+    (`text`, `thinking`/`.signature`/`.id`, tool-call `id`/`name`/`arguments`/`index`,
     `MessageStart.id`/`.model`, `stop_reason`/`usage`) and every `StreamEvent.index` has a
     provider source, and an unmapped field becomes a `Raw` event.
 

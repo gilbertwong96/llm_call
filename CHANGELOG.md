@@ -23,8 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- A streamed Responses reasoning item whose part index goes backwards is now a named
-  `:invalid_response` instead of text folded out of the order the provider sent. Parts are
+- A streamed Responses reasoning item whose part index goes backwards for one kind of
+  reasoning text is now a named `:invalid_response` instead of text folded out of the
+  order the provider sent; an empty delta at such an index stays a no-op. Parts are
   append-only on the wire, which is what the official SDKs assume.
 - A streamed reasoning item whose text arrives only as `response.reasoning_text.delta`
   folds into `%LlmCall.Content.Thinking{}` and goes back as one `summary` entry, while
@@ -32,8 +33,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   intact. Reconciling the two would mean buffering the turn. An item whose summary text
   is empty and that streamed no text still goes back verbatim.
 - A streamed multi-part reasoning summary now folds newline-joined, the way the decoder
-  joins the parts, and `response.reasoning_summary_text.done` /
-  `response.reasoning_text.done` no longer emit a raw `:message_delta`.
+  joins the parts — including a summary that starts partway in, whose skipped parts count
+  — and `response.reasoning_summary_text.done` / `response.reasoning_text.done` no longer
+  emit a raw `:message_delta`.
 - A Responses reasoning item whose summary text is empty is now replayable: it decodes
   as `%Content.Raw{type: "reasoning"}`, which the request side accepts and sends back
   verbatim, so `reasoning: %LlmCall.Reasoning{summary: :auto}` is no longer what makes a
