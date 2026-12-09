@@ -220,7 +220,19 @@ defmodule LlmCall.StreamDeltaAuditTest do
           %{
             "type" => "response.reasoning_summary_text.delta",
             "output_index" => 0,
+            "item_id" => "rs_1",
+            "summary_index" => 0,
             "delta" => "why"
+          },
+          %{
+            "type" => "response.output_item.done",
+            "output_index" => 0,
+            "item" => %{
+              "type" => "reasoning",
+              "id" => "rs_1",
+              "summary" => [%{"type" => "summary_text", "text" => "why"}],
+              "encrypted_content" => "enc_1"
+            }
           },
           %{"type" => "response.completed", "response" => %{"status" => "completed"}}
         ],
@@ -228,7 +240,13 @@ defmodule LlmCall.StreamDeltaAuditTest do
           # a reasoning item emits no event on its own
           {1, ["output_index"]},
           {1, ["item"]},
-          {1, ["item", "type"]}
+          {1, ["item", "type"]},
+          # a single summary part has no boundary to mark
+          {2, ["summary_index"]},
+          # the text was streamed, so the item's own summary is not re-read
+          {3, ["item", "summary"]},
+          {3, ["item", "summary", "type"]},
+          {3, ["item", "summary", "text"]}
         ]
       },
       %{
