@@ -894,6 +894,24 @@ defmodule LlmCall.Dialect.OpenAI.Responses do
     {:ok, [], state}
   end
 
+  # The finished item at `response.output_item.done` carries the same text, so these two
+  # add nothing a caller could use and only leak an unmapped payload into the stream.
+  def decode_stream_event(
+        %{"type" => "response.reasoning_summary_text.done"},
+        %Config{},
+        %StreamState{} = state
+      ) do
+    {:ok, [], state}
+  end
+
+  def decode_stream_event(
+        %{"type" => "response.reasoning_text.done"},
+        %Config{},
+        %StreamState{} = state
+      ) do
+    {:ok, [], state}
+  end
+
   def decode_stream_event(
         %{"type" => "response.completed"} = term,
         %Config{} = config,

@@ -1421,6 +1421,38 @@ defmodule LlmCall.Dialect.OpenAIResponsesTest do
     assert [%Content.Thinking{text: "ab"}] = fold(events)
   end
 
+  test "reasoning done-text events emit nothing" do
+    events =
+      stream_events([
+        Fx.created(),
+        Fx.reasoning_delta("why"),
+        %{
+          "type" => "response.reasoning_summary_text.done",
+          "output_index" => 0,
+          "item_id" => "rs_1",
+          "summary_index" => 0,
+          "text" => "why"
+        },
+        %{
+          "type" => "response.reasoning_text.done",
+          "output_index" => 0,
+          "item_id" => "rs_1",
+          "content_index" => 0,
+          "text" => "why"
+        },
+        Fx.completed()
+      ])
+
+    refute Enum.any?(events, &match?(%StreamDelta.Raw{}, &1.delta))
+
+    assert [
+             %StreamEvent{type: :message_start},
+             %StreamEvent{type: :thinking_delta},
+             %StreamEvent{type: :message_delta, delta: %StreamDelta.MessageDelta{}},
+             %StreamEvent{type: :message_stop}
+           ] = events
+  end
+
   test "streamed failures and error events are typed errors" do
     assert {:ok, state} = Responses.init_stream(text_request(), %Config{})
 
