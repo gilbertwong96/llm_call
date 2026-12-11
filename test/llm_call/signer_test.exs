@@ -141,6 +141,55 @@ defmodule LlmCall.SignerTest do
     assert "present" == header(sent, "x-signer-credentials")
   end
 
+  test "a credentials function runs once per request, and nothing caches it" do
+    counter = :counters.new(1, [])
+
+    credentials = fn ->
+      :counters.add(counter, 1, 1)
+      %{token: "t"}
+    end
+
+    signed = client(TestSignerProvider, credentials: credentials)
+
+    respond()
+    assert {:ok, _response} = LlmCall.complete(signed, request())
+    assert :counters.get(counter, 1) == 1
+
+    # A short-lived secret is fresh per request, so the next call resolves it again.
+    respond()
+    assert {:ok, _response} = LlmCall.complete(signed, request())
+    assert :counters.get(counter, 1) == 2
+  end
+
+  test "a stream signs once, when it is built, not on every reduction" do
+    counter = :counters.new(1, [])
+
+    credentials = fn ->
+      :counters.add(counter, 1, 1)
+      %{token: "t"}
+    end
+
+    TestHTTP.put_events([
+      {:status, 200},
+      {:data, ~s(data: {"delta":"x"}\n\n)},
+      {:data, "data: [DONE]\n\n"}
+    ])
+
+    assert {:ok, stream} =
+             LlmCall.stream(client(TestSignerProvider, credentials: credentials), request())
+
+    # The proof is spent before any reduction: `stream/3` signs while it builds.
+    assert :counters.get(counter, 1) == 1
+
+    assert [_ | _] = Enum.to_list(stream)
+    assert [_ | _] = Enum.to_list(stream)
+
+    # Both reductions re-sent, and neither signed again. A single-use proof is spent by
+    # the first attempt, which is what the contract tells a caller to expect.
+    assert :counters.get(counter, 1) == 1
+    assert [_, _] = TestHTTP.requests()
+  end
+
   test "region: belongs to SigV4 and is refused for another signer" do
     assert_raise ArgumentError, ~r/only used by :sigv4 auth/, fn ->
       client(TestSignerProvider, region: "us-east-1")
