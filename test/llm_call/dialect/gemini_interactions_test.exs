@@ -362,6 +362,27 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
              )
   end
 
+  test "params that are not a map are refused, not raised on" do
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Interactions.encode_request(text_request(params: nil), %Config{})
+
+    assert message =~ "params must be a map"
+  end
+
+  test "provider_options that are not a map are refused, not raised on" do
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Interactions.encode_request(text_request(provider_options: nil), %Config{})
+
+    assert message =~ "provider_options must be a map"
+  end
+
+  test "a tool that is not a ToolSpec struct is refused, not raised on" do
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Interactions.encode_request(text_request(tools: [1]), %Config{})
+
+    assert message =~ "must be LlmCall.ToolSpec structs"
+  end
+
   test "a decoded tool response replays as an assistant turn without help" do
     reply = LlmCall.Fixtures.GeminiInteractions.tool_response()
 

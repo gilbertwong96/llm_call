@@ -123,8 +123,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
              &validate_tool_spec/1,
              &validate_tool_choice/2
            ),
-         :ok <- validate_signatures(request) do
-      validate_provider_options(request.provider_options, config)
+         :ok <- validate_provider_options(request.provider_options, config) do
+      # Last, because it reads `provider_options`: the options are shape-checked above, so
+      # nothing here has to guard the map it reads.
+      validate_signatures(request)
     end
   end
 
@@ -166,12 +168,14 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     Helpers.error(@codec, "output #{inspect(other)} is not supported by this protocol")
   end
 
-  defp validate_params(params) do
+  defp validate_params(params) when is_map(params) do
     case Map.keys(params) -- @param_keys do
       [] -> validate_max_tokens(Map.get(params, :max_tokens))
       [key | _rest] -> Helpers.error(@codec, "parameter #{inspect(key)} is not supported")
     end
   end
+
+  defp validate_params(_params), do: Helpers.error(@codec, "params must be a map")
 
   defp validate_max_tokens(nil), do: :ok
   defp validate_max_tokens(tokens) when is_integer(tokens) and tokens > 0, do: :ok
@@ -242,6 +246,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp validate_tool_spec(%ToolSpec{name: name}) do
     Helpers.error(@codec, "tool name must be a non-empty string, got: #{inspect(name)}")
+  end
+
+  defp validate_tool_spec(spec) do
+    Helpers.error(@codec, "tools must be LlmCall.ToolSpec structs, got: #{inspect(spec)}")
   end
 
   defp validate_tool_strict(%ToolSpec{strict: nil}), do: :ok

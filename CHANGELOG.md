@@ -54,19 +54,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `LlmCall.Dialect.Gemini.Interactions.decode_error/2` no longer raises on a malformed
-  error body. A `details[].violations[]` element that is not an object, or a `quota`
-  field that is not one, made `get_in/2` raise out of `LlmCall.complete/3`; both now read
-  through `LlmCall.Dialect.Helpers.nested/2`, which the rest of the library already uses
-  for the same reason. The plan verdict is also read only for a `:provider` failure, so a
-  payload `decode_error/2` already rejected is not classified a second time.
-- The same codec's `decode_response/2` no longer raises when `incomplete_details` is not
-  an object; it reports `:unknown` rather than a token verdict.
+- `LlmCall.Dialect.Gemini.Interactions` no longer raises while decoding a malformed error
+  body. A `details[].violations[]` element that is not an object, or a `quota` field that
+  is not one, made `get_in/2` raise out of `LlmCall.complete/3`; both now read through
+  `LlmCall.Dialect.Helpers.nested/2`, which the rest of the library already uses for the
+  same reason. The plan verdict is also read only for a `:provider` failure, so a payload
+  the codec already rejected is not classified a second time.
+- The same codec no longer raises when `incomplete_details` is not an object; it reports
+  `:unknown` rather than a token verdict.
 - A step frame with no usable `index` keeps its payload as a raw event instead of opening
   a content block. `nil` is a legal map key, so two index-less starts overwrote each other
   and a later stop could close the wrong block.
 - An image in an assistant turn reports that images belong to a user turn, instead of
   saying it must be inline base64 when it already is.
+- A request whose `params` or `provider_options` is not a map, or whose `tools` holds
+  something that is not a `LlmCall.ToolSpec`, is now refused with a `:validation` error
+  instead of raising `BadMapError` or `FunctionClauseError` out of
+  `LlmCall.Dialect.Gemini.Interactions`. The first two read through the guard every
+  other codec uses, and `provider_options` is shape-checked before the signature rule
+  reads it; the third gained the catch-all `LlmCall.Dialect.Helpers.validate_tool_spec/3`
+  already has.
 - A signer's `throw` or `exit` no longer escapes the call. `rescue` catches neither, and
   the seam's promise is that caller-supplied code fails one call rather than the process.
 

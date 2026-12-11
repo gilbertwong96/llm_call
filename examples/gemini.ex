@@ -9,11 +9,14 @@ defmodule LlmCall.Examples.Gemini do
   `interactions` endpoint, declared here as a third codec key.
 
   The declaration's `auth:` fits the two key-based codecs. The `interactions` endpoint
-  takes an OAuth access token, so a client for it overrides the header:
-  `client(api_key: token, headers: [{"authorization", "Bearer " <> token}])` with
-  `auth: :none` on a provider that declares only that codec. This example keeps one
-  declaration for the whole host rather than three, so its `auth:` is the wrong shape
-  for the third one.
+  takes an OAuth access token, which this declaration would send as `x-goog-api-key`
+  as well: `api_key:` adds that header, it does not replace it. Declare a second
+  provider for it — `auth: :bearer` with
+  `codecs: [ultra: LlmCall.Dialect.Gemini.Interactions]` — and `client(api_key: token)`
+  sends exactly one header. `auth: :none` with
+  `headers: [{"authorization", "Bearer " <> token}]` does the same when the caller has
+  to assemble the header itself. This example keeps one declaration for the whole host
+  rather than two, so its `auth:` is the wrong shape for the third codec.
   """
 
   use LlmCall.Provider,
