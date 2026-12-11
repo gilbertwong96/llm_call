@@ -49,7 +49,9 @@ defmodule LlmCall.Error do
   producers. The client sets it for a transport failure — the structured counterpart
   of a `:transport` message. A codec sets it for a protocol-level verdict its own
   wire carries that the `code` string does not name, such as a plan failure. Match on
-  it instead of the message. For a transport failure the library produces:
+  it instead of the message, and on `kind` beside it: the two producers share one
+  namespace, so a `reason` on its own does not say which set it came from. For a
+  transport failure the library produces:
 
     * `{:unknown_pool, name}` — the configured Finch pool is not running;
     * `:disconnected`, `:connection_closed`, `:pool_not_available`,
@@ -81,7 +83,9 @@ defmodule LlmCall.Error do
   allowance from a per-minute limit; the other two arrive under `400` and `401`/`403`,
   where the message alone distinguishes them. A codec still leaves `status` alone; the
   client sets that, and a failure that has a status but no codec verdict keeps
-  `reason: nil`.
+  `reason: nil`. A codec's verdict shares the namespace with the transport's, so an
+  adapter must not reuse a transport reason: a caller matching `reason` without `kind`
+  would read a provider failure as a connection one.
   """
 
   @typedoc """

@@ -806,7 +806,8 @@ Responses WebSocket is not connected, `{:interrupted, why}` when an in-flight
 lane was dropped, `{:connection_exited, why}` when the WebSocket connection
 process ended, and otherwise the transport's own reason (`:econnrefused`,
 `:timeout`, `:closed`, `:nxdomain`, `{:tls_alert, ...}`). Match on `reason` instead
-of parsing `message`.
+of parsing `message`, and on `kind` beside it: a codec's verdict shares this
+namespace, so `reason` on its own does not say which producer set it.
 
 A codec sets it only for a `:provider` verdict its own wire carries that `code`
 cannot name, and leaves it `nil` for every other kind. `Gemini.Interactions` is
@@ -817,7 +818,8 @@ caller has to tell apart. Two of them share `429` and the provider string
 allowance from a per-minute limit; the other two arrive under `400` and
 `401`/`403`, where the message alone distinguishes them. A `:validation` or
 `:invalid_response` error never sets `reason`, and a failure that carries a
-`status` still reports it.
+`status` still reports it. A codec verdict shares the namespace with the
+transport's, so an adapter must not reuse a transport reason.
 
 #### 8.9.1 Why `:pool_timeout` is a reason and not an `:exception`
 

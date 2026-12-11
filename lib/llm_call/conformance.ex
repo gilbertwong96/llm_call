@@ -87,7 +87,9 @@ defmodule LlmCall.Conformance do
   `reason` belongs to the client for a `:transport` failure: only the transport
   knows why a connection failed. A codec may set it for a `:provider` verdict the
   canonical `code` cannot carry — a protocol's own classification, such as a plan
-  failure — and must leave it `nil` for every other kind.
+  failure — and must leave it `nil` for every other kind. The two share one
+  namespace, so an adapter must not reuse a transport reason: a caller matching
+  `reason` without `kind` would read a provider failure as a connection one.
   """
   @spec assert_error(Error.t() | term(), String.t()) :: :ok
   def assert_error(%Error{} = error, label) do
