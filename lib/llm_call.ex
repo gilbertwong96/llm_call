@@ -581,20 +581,52 @@ defmodule LlmCall do
   defp signed(%Client{signer: nil}, request, _query), do: {:ok, request}
 
   defp signed(%Client{signer: signer, credentials: credentials}, request, query) do
-    # The transport owns these two: the query travels separately from `url`, and the
-    # credentials are the caller's, resolved per request so a short-lived secret is
-    # fresh. `merge/2` puts them last, so a declaration that set either loses.
-    framework =
-      [query: query] ++
-        case resolve_credentials(credentials) do
-          nil -> []
-          resolved -> [credentials: resolved]
-        end
+    with {:ok, resolved} <- credentials_for(credentials) do
+      # The transport owns these two: the query travels separately from `url`, and the
+      # credentials are the caller's, resolved per request so a short-lived secret is
+      # fresh. `merge/2` puts them last, and a declaration that tries to set either is
+      # refused when the provider compiles, so the framework's values are the only ones.
+      framework = [query: query] ++ if(resolved, do: [credentials: resolved], else: [])
 
-    signer.module.sign(request, Keyword.merge(signer.opts, framework))
+      call_signer(signer, request, framework)
+    end
+  end
+
+  defp credentials_for(nil), do: {:ok, nil}
+
+  defp credentials_for(credentials) do
+    {:ok, resolve_credentials(credentials)}
+  rescue
+    # A caller-supplied lookup that raises is the credentials' failure, not the
+    # signer's, and the message has to say so.
+    error ->
+      {:error,
+       %Error{
+         kind: :validation,
+         message: "the credentials function raised: #{Exception.message(error)}"
+       }}
+  end
+
+  defp call_signer(signer, request, framework) do
+    case signer.module.sign(request, Keyword.merge(signer.opts, framework)) do
+      {:ok, %HTTP.Request{} = signed} ->
+        {:ok, signed}
+
+      {:error, %Error{}} = error ->
+        error
+
+      other ->
+        {:error,
+         %Error{
+           kind: :validation,
+           message:
+             "#{inspect(signer.module)}.sign/2 must return {:ok, %LlmCall.HTTP.Request{}} " <>
+               "or {:error, %LlmCall.Error{}}, got: #{inspect(other)}"
+         }}
+    end
   rescue
     # A signer is caller-supplied code, so a bug in one fails the call instead of
-    # escaping as an exception, the same way a raising codec is reported.
+    # escaping as an exception.
     error ->
       {:error,
        %Error{

@@ -18,7 +18,19 @@ defmodule LlmCall.Auth.Signer do
 
   `opts` is the declaration's keyword list, merged with the inputs the transport owns:
   `:query`, because the query travels separately from `url`, and `:credentials` when the
-  client carries any. Those two win over a declaration that tried to set them.
+  client carries any. A declaration that tries to set either is refused when the provider
+  compiles, so the transport's values are the only ones that reach a signer.
+
+  `body` is `nil` on a lane that has none — a media poll or a fetch — so a signer that
+  hashes it has to treat `nil` as empty bytes.
+
+  ### The stream signs once
+
+  `LlmCall.stream/3` signs the request when the stream is built, not on every
+  reduction: reducing the same stream twice re-sends the same signed request. For a
+  signature that is fine — SigV4's window is minutes — but a single-use proof is spent
+  on the first attempt. A caller that needs a fresh proof per attempt builds a fresh
+  stream. This library never retries, so it cannot mint one for you.
 
   What a signer must not do:
 
@@ -37,8 +49,8 @@ defmodule LlmCall.Auth.Signer do
   Signs one outbound request.
 
   Returns the request to send, which need not be the one it was given, or a typed
-  error. Raising is caught by the transport and reported as a validation error naming
-  the module, so a signer with a bug fails one call rather than the process.
+  error. A return that is neither is reported as a validation error naming the module,
+  so a malformed return fails one call rather than the process, and so does raising.
   """
   @callback sign(LlmCall.HTTP.Request.t(), keyword()) ::
               {:ok, LlmCall.HTTP.Request.t()} | {:error, LlmCall.Error.t()}

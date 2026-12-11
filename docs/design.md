@@ -1285,11 +1285,11 @@ An encoded request is an `%LlmCall.EncodedRequest{}` with `method`, `path`, `que
 - Headers may include required protocol headers.
 - Headers must not include credentials. A header-shaped `auth` (`:bearer`,
   `:x_api_key`, `{:header, name}`, `{module, function}`) is resolved by the client
-  from `api_key:`. A signing shape (`{:sigv4, opts}`) is applied by the transport
-  after the body is serialized, because the signature covers the bytes that go on
-  the wire; a codec knows about neither. Credential *resolution* stays out of
-  scope for both: the caller supplies the key, or a 0-arity `credentials:`
-  function that returns fresh ones.
+  from `api_key:`. A signing shape (`{:signer, module, opts}`, and `{:sigv4, opts}` as
+  its first instance) is applied by the transport after the body is serialized,
+  because the signature covers the bytes that go on the wire; a codec knows about
+  neither. Credential *resolution* stays out of scope for both: the caller supplies
+  the key, or a 0-arity `credentials:` function that returns fresh ones.
 - The client prepends the base URL, merges the provider's `query:` under the
   encoded query, and performs JSON encoding with the configured module. The
   provider-level parameters carry vendor facts that are not protocol facts —
@@ -1307,9 +1307,9 @@ encode with `LlmCall.encode/3`, serialise `encoded.body`, and issue the request 
 `encoded.method`, `encoded.path`, `encoded.headers` and `encoded.query`.
 
 `encode/3` takes a codec, not a client, so it cannot sign: a provider whose `auth`
-is `{:sigv4, _}` must go through `LlmCall.complete/3` or `LlmCall.stream/3`, or the
-caller signs the assembled request with `LlmCall.Auth.SigV4.sign/2` before sending
-it.
+is a signer (`{:signer, _, _}`, or `{:sigv4, _}`) must go through `LlmCall.complete/3`
+or `LlmCall.stream/3`, or the caller signs the assembled request with the signer's own
+`sign/2` — `LlmCall.Auth.SigV4.sign/2` for AWS — before sending it.
 
 A signed request cannot be exercised in CI: there are no AWS credentials there. What
 is verified is the signature itself, against two independent oracles — AWS's published

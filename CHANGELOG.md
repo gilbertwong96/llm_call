@@ -37,9 +37,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   leaves it `nil`, and `status` stays client-only. `LlmCall.Conformance.assert_error/2`
   now allows that shape, so an out-of-tree adapter that sets a reason for any other kind
   is still rejected.
-- A signer that raises fails the call with a `:validation` error naming the module,
-  instead of letting the exception escape. A signer is caller-supplied code, and this is
-  how a raising codec is already reported.
+- `LlmCall.Client.signer` is now `nil | %{module: module(), opts: keyword()}` instead of
+  `nil | %{service: String.t(), region: String.t()}`. A caller that reads `client.signer`
+  or hand-builds the struct has to change with it; `{:sigv4, opts}` declarations do not.
+- A signer that raises, or returns something other than `{:ok, %LlmCall.HTTP.Request{}}`
+  or `{:error, %LlmCall.Error{}}`, fails the call with a `:validation` error naming the
+  module, instead of letting the failure escape. A raising `credentials:` function is
+  reported separately, under its own name.
 - `LlmCall.Dialect.OpenAI.Responses.Connection` refuses a signed client with
   `{:error, :signed_websocket_unsupported}`; the atom was `:sigv4_websocket_unsupported`,
   which named one signer for what is now any of them.

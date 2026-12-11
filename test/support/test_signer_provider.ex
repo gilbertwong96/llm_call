@@ -27,3 +27,13 @@ defmodule LlmCall.TestRaisingSignerProvider do
     codecs: [chat: LlmCall.TestCodec.Fake],
     http_opts: [name: LlmCall.TestProvider.Finch]
 end
+
+defmodule LlmCall.TestMalformedSignerProvider do
+  @moduledoc "A provider whose signer returns neither a request nor an error."
+
+  use LlmCall.Provider,
+    base_url: "https://api.example.test",
+    auth: {:signer, LlmCall.TestMalformedSigner, []},
+    codecs: [chat: LlmCall.TestCodec.Fake],
+    http_opts: [name: LlmCall.TestProvider.Finch]
+end

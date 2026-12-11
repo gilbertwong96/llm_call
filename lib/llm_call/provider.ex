@@ -180,16 +180,17 @@ defmodule LlmCall.Provider do
   Builds a `%LlmCall.Client{}` from a provider module's declaration and options.
 
   Options: `api_key:`, `base_url:`, `headers:`, `query:`, `paths:`, `http_opts:`,
-  `timeout:`, `json_library:`, `config:`, and — for a `{:sigv4, _}` provider —
-  `credentials:` and `region:`.
+  `timeout:`, `json_library:`, `config:`, `credentials:` for any signer, and — for a
+  `{:sigv4, _}` provider — `region:`.
 
-  `credentials:` takes a map with `:access_key_id` and `:secret_access_key`, and
-  optionally `:session_token` and `:expiration`. Any other key is ignored,
-  including the `:region` that `AWSAuth.Credentials` carries: the region comes
-  from this option or the declaration, never from the credentials. The 0-arity
-  function form is called once per request and nothing is cached, so a lookup
-  that reaches out to STS belongs behind the caller's own memoisation and
-  timeout.
+  `credentials:` is whatever a signer reads, as a map or a 0-arity function. For
+  SigV4 it is a map with `:access_key_id` and `:secret_access_key`, and optionally
+  `:session_token` and `:expiration`; any other key is ignored, including the `:region`
+  that `AWSAuth.Credentials` carries, because the region comes from this option or the
+  declaration, never from the credentials. No other auth shape checks the map, so a DPoP
+  signer can carry a private key and a token in it. The 0-arity function form is called
+  once per request and nothing is cached, in both cases, so a lookup that reaches out to
+  STS belongs behind the caller's own memoisation and timeout.
 
   `region:` changes the **signing scope only**; it does not rewrite `base_url`, so a
   per-client region override needs a matching `base_url:` too. Signing for
@@ -233,7 +234,9 @@ defmodule LlmCall.Provider do
     client
   end
 
-  defp signer({:signer, module, opts}, _client_opts) do
+  defp signer({:signer, module, opts}, client_opts) do
+    reject_sigv4_option!(client_opts, :region)
+
     unless Code.ensure_loaded?(module) and function_exported?(module, :sign, 2) do
       raise ArgumentError,
             "auth: {:signer, module, opts} needs a module exporting sign/2, " <>
@@ -272,26 +275,39 @@ defmodule LlmCall.Provider do
 
   defp credentials({:sigv4, _opts}, client_opts) do
     case Keyword.get(client_opts, :credentials) do
-      nil -> raise ArgumentError, "credentials are required by :sigv4 auth"
-      credentials -> normalize_credentials(credentials)
+      nil ->
+        raise ArgumentError, "credentials are required by :sigv4 auth"
+
+      function when is_function(function, 0) ->
+        function
+
+      %{} = map ->
+        validate_credentials!(map)
+
+      _other ->
+        raise ArgumentError, "credentials must be a map or a 0-arity function"
     end
   end
 
   defp credentials({:signer, _module, _opts}, client_opts) do
+    # Any map: a signer's credential is whatever that signer reads, and only SigV4 has
+    # a vocabulary this library can check.
     case Keyword.get(client_opts, :credentials) do
-      nil -> nil
-      credentials -> normalize_credentials(credentials)
+      nil ->
+        nil
+
+      function when is_function(function, 0) ->
+        function
+
+      %{} = map ->
+        map
+
+      _other ->
+        raise ArgumentError, "credentials must be a map or a 0-arity function"
     end
   end
 
   defp credentials(_auth, _client_opts), do: nil
-
-  defp normalize_credentials(function) when is_function(function, 0), do: function
-  defp normalize_credentials(%{} = map), do: validate_credentials!(map)
-
-  defp normalize_credentials(_other) do
-    raise ArgumentError, "credentials must be a map or a 0-arity function"
-  end
 
   defp validate_credentials!(credentials) do
     Enum.each([:access_key_id, :secret_access_key], fn key ->

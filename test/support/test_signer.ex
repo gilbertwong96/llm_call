@@ -57,3 +57,15 @@ defmodule LlmCall.TestRaisingSigner do
   @impl true
   def sign(%LlmCall.HTTP.Request{}, _opts), do: raise("signer bug")
 end
+
+defmodule LlmCall.TestMalformedSigner do
+  @moduledoc """
+  A signer that returns something neither a request nor an error.
+
+  Deliberately not `@behaviour LlmCall.Auth.Signer`: it exists to violate that contract,
+  so declaring it would make Dialyzer report the violation in a module whose whole job is
+  to have one.
+  """
+
+  def sign(%LlmCall.HTTP.Request{}, _opts), do: :nope
+end

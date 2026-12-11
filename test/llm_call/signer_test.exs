@@ -20,6 +20,7 @@ defmodule LlmCall.SignerTest do
   alias LlmCall.TestHTTPServer, as: TestHTTP
 
   alias LlmCall.{
+    TestMalformedSignerProvider,
     TestRaisingSignerProvider,
     TestRewritingSignerProvider,
     TestSignerProvider
@@ -78,6 +79,13 @@ defmodule LlmCall.SignerTest do
                  LlmCall.complete(client(TestSignerProvider), request(model: model))
 
         assert sent = List.last(TestHTTP.requests())
+
+        # The digest has to be of the bytes the server received. A signer that hashed a
+        # re-encoding of the body would still produce two different valid digests, so
+        # only this comparison pins "the serialized body".
+        assert header(sent, "x-body-hash") ==
+                 :crypto.hash(:sha256, sent.body) |> Base.encode16(case: :lower)
+
         header(sent, "x-body-hash")
       end
 
@@ -120,6 +128,23 @@ defmodule LlmCall.SignerTest do
     assert sent.body =~ "rewritten"
   end
 
+  test "a signer's credential map is whatever that signer reads" do
+    respond()
+
+    signed = client(TestSignerProvider, credentials: %{private_key: "k", token: "t"})
+
+    assert {:ok, _response} = LlmCall.complete(signed, request())
+
+    assert [sent] = TestHTTP.requests()
+    assert "present" == header(sent, "x-signer-credentials")
+  end
+
+  test "region: belongs to SigV4 and is refused for another signer" do
+    assert_raise ArgumentError, ~r/only used by :sigv4 auth/, fn ->
+      client(TestSignerProvider, region: "us-east-1")
+    end
+  end
+
   test "a signer that raises fails the call with a typed error" do
     respond()
 
@@ -128,6 +153,15 @@ defmodule LlmCall.SignerTest do
 
     assert message =~ "TestRaisingSigner"
     assert message =~ "signer bug"
+  end
+
+  test "a signer that returns neither a request nor an error fails the call" do
+    respond()
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             LlmCall.complete(client(TestMalformedSignerProvider), request())
+
+    assert message =~ "must return"
   end
 
   test "a declaration whose module cannot sign is refused when the client is built" do
