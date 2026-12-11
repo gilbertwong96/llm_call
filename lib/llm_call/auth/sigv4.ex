@@ -29,6 +29,8 @@ defmodule LlmCall.Auth.SigV4 do
   alias LlmCall.Error
   alias LlmCall.HTTP.Request
 
+  @behaviour LlmCall.Auth.Signer
+
   @algorithm "AWS4-HMAC-SHA256"
   @terminator "aws4_request"
   @hash_algorithm :sha256
