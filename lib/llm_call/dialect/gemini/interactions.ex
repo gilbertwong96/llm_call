@@ -507,6 +507,86 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   @impl true
   @spec decode_error(LlmCall.wire_value(), Config.t()) :: Error.t()
   def decode_error(payload, %Config{} = config) do
-    Helpers.decode_provider_error(payload, config, @codec, ["status"], @retryable_codes)
+    error = Helpers.decode_provider_error(payload, config, @codec, ["status"], @retryable_codes)
+
+    case {error.kind, plan_verdict(payload)} do
+      {:provider, nil} -> error
+      {:provider, verdict} -> %{error | reason: verdict, retryable?: false}
+      _other -> error
+    end
+  end
+
+  defp plan_verdict(%{"error" => %{} = error}) do
+    message = error["message"]
+    message = if is_binary(message), do: message, else: ""
+
+    cond do
+      not_on_plan?(error, message) -> :model_not_on_plan
+      reauthentication?(error, message) -> :reauthentication_required
+      true -> quota_verdict(error, message)
+    end
+  end
+
+  defp plan_verdict(_payload), do: nil
+
+  defp not_on_plan?(error, message) do
+    zero_quota?(error) or
+      String.match?(message, ~r/upgrade your tier/i) or
+      String.match?(message, ~r/not supported for per-user quota/i)
+  end
+
+  defp zero_quota?(error) do
+    error
+    |> violations()
+    |> Enum.any?(&(get_in(&1, ["quota", "limit"]) == 0))
+  end
+
+  defp reauthentication?(error, message) do
+    error["status"] == "UNAUTHENTICATED" or
+      code_is?(error["code"], 401) or
+      String.match?(message, ~r/ACCESS_TOKEN_SCOPE_INSUFFICIENT/)
+  end
+
+  defp code_is?(code, expected), do: code == expected or code == Integer.to_string(expected)
+
+  defp quota_verdict(error, message) do
+    case Enum.find_value(violations(error), &period(&1["quotaId"])) do
+      nil -> message_verdict(message)
+      period -> {:quota_exhausted, period}
+    end
+  end
+
+  defp message_verdict(message) do
+    cond do
+      String.match?(message, ~r/monthly allowance/i) -> {:quota_exhausted, :monthly}
+      String.match?(message, ~r/weekly allowance/i) -> {:quota_exhausted, :weekly}
+      String.match?(message, ~r/daily allowance/i) -> {:quota_exhausted, :daily}
+      true -> nil
+    end
+  end
+
+  defp period(quota_id) when is_binary(quota_id) do
+    cond do
+      String.contains?(quota_id, "Per30Days") -> :per_30_days
+      String.contains?(quota_id, "Month") -> :monthly
+      String.contains?(quota_id, "Week") -> :weekly
+      String.contains?(quota_id, "Day") -> :daily
+      true -> nil
+    end
+  end
+
+  defp period(_quota_id), do: nil
+
+  defp violations(error) do
+    case error["details"] do
+      details when is_list(details) ->
+        Enum.flat_map(details, fn
+          %{"violations" => violations} when is_list(violations) -> violations
+          _detail -> []
+        end)
+
+      _details ->
+        []
+    end
   end
 end

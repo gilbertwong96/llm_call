@@ -45,8 +45,11 @@ defmodule LlmCall.Error do
   client sets it**: a codec never sees the response status, so it always leaves
   it `nil`.
 
-  `reason` is the structured counterpart of a `:transport` message, and only the
-  client sets it. Match on it instead of the message. The library produces:
+  `reason` is a structured verdict about why a request failed, and it has two
+  producers. The client sets it for a transport failure — the structured counterpart
+  of a `:transport` message. A codec sets it for a protocol-level verdict its own
+  wire carries that the `code` string does not name, such as a plan failure. Match on
+  it instead of the message. For a transport failure the library produces:
 
     * `{:unknown_pool, name}` — the configured Finch pool is not running;
     * `:disconnected`, `:connection_closed`, `:pool_not_available`,
@@ -69,15 +72,22 @@ defmodule LlmCall.Error do
     * the transport's own reason otherwise (`:econnrefused`, `:timeout`,
       `:closed`, `:nxdomain`, `{:tls_alert, ...}`).
 
-  A codec leaves it `nil`, and so does any failure that has a `status`.
+  A codec sets it only for a verdict the canonical `code` cannot carry, and leaves
+  it `nil` otherwise. `LlmCall.Dialect.Gemini.Interactions` is the reference for
+  that: `{:quota_exhausted, :monthly | :per_30_days | :weekly | :daily}`,
+  `:model_not_on_plan` and `:reauthentication_required`. Those are four failures a
+  caller has to tell apart, and all four arrive as one of two HTTP statuses. A
+  codec still leaves `status` alone; the client sets that, and a failure that has a
+  status but no codec verdict keeps `reason: nil`.
   """
 
   @typedoc """
-  A structured transport reason, or `nil` when the failure has none.
+  A structured verdict about the failure, or `nil` when it has none.
 
-  An atom or a tuple; the module documentation lists the values this library
-  produces and the transport reasons it passes through. Only `kind: :transport`
-  sets it.
+  An atom or a tuple, with two producers: the client for a transport reason, and a
+  codec for a protocol-level verdict the `code` string cannot carry. The module
+  documentation lists the values each produces. `status`, by contrast, is only ever
+  set by the client.
   """
   @type reason :: atom() | tuple() | nil
 

@@ -29,6 +29,8 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     )
   end
 
+  defp decode_error(payload), do: Interactions.decode_error(payload, %Config{})
+
   test "info names the protocol and the wire version" do
     assert %Codec.Info{
              name: :gemini_interactions,
@@ -271,5 +273,98 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
                struct(text_request(), provider_options: %{thought_signature: :maybe}),
                %Config{}
              )
+  end
+
+  test "a monthly allowance is exhausted, not retryable, and says which period" do
+    payload = %{
+      "error" => %{
+        "code" => 429,
+        "status" => "RESOURCE_EXHAUSTED",
+        "message" => "reached your monthly allowance",
+        "details" => [
+          %{
+            "@type" => "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations" => [%{"quotaId" => "GenerateRequestsPerMonthPerUser"}]
+          }
+        ]
+      }
+    }
+
+    assert %Error{reason: {:quota_exhausted, :monthly}, retryable?: false, status: nil} =
+             decode_error(payload)
+  end
+
+  test "each period keeps its own atom" do
+    for {quota_id, period} <- [
+          {"Per30Days", :per_30_days},
+          {"Week", :weekly},
+          {"PerDay", :daily}
+        ] do
+      payload = %{
+        "error" => %{
+          "code" => 429,
+          "message" => "quota",
+          "details" => [%{"violations" => [%{"quotaId" => quota_id}]}]
+        }
+      }
+
+      assert %Error{reason: {:quota_exhausted, ^period}} = decode_error(payload)
+    end
+  end
+
+  test "a zero limit means the model is not on this plan" do
+    payload = %{
+      "error" => %{
+        "code" => 429,
+        "message" => "Please upgrade your tier",
+        "details" => [
+          %{"violations" => [%{"quotaId" => "PerMonth", "quota" => %{"limit" => 0}}]}
+        ]
+      }
+    }
+
+    assert %Error{reason: :model_not_on_plan, retryable?: false} = decode_error(payload)
+  end
+
+  test "a model that is not served per user quota is not on the plan" do
+    payload = %{
+      "error" => %{
+        "code" => 400,
+        "message" => "This model is not supported for per-user quota"
+      }
+    }
+
+    assert %Error{reason: :model_not_on_plan} = decode_error(payload)
+  end
+
+  test "an insufficient scope asks for re-consent" do
+    payload = %{
+      "error" => %{
+        "code" => 403,
+        "status" => "PERMISSION_DENIED",
+        "message" => "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+      }
+    }
+
+    assert %Error{reason: :reauthentication_required, retryable?: false} = decode_error(payload)
+  end
+
+  test "a 401 in the body asks for re-consent too" do
+    assert %Error{reason: :reauthentication_required} =
+             decode_error(%{"error" => %{"code" => 401, "message" => "Request had invalid auth"}})
+  end
+
+  test "a plain 429 stays reason-free and retryable" do
+    payload = %{
+      "error" => %{"code" => 429, "status" => "RESOURCE_EXHAUSTED", "message" => "slow down"}
+    }
+
+    assert %Error{reason: nil, retryable?: true, code: "RESOURCE_EXHAUSTED"} =
+             decode_error(payload)
+  end
+
+  test "a body that is not an error envelope does not raise" do
+    assert %Error{kind: :invalid_response, reason: nil} =
+             decode_error("<html>502 Bad Gateway</html>")
   end
 end
