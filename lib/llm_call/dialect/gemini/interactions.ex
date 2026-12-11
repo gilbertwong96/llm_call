@@ -466,10 +466,6 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     {[sentinel_thought(), function_call_step(call)], true}
   end
 
-  defp assistant_step(%ToolCall{} = call, false, :require) do
-    {[function_call_step(call)], false}
-  end
-
   defp assistant_step(%Content.Raw{data: data}, signed?, _policy), do: {[data], signed?}
 
   defp sentinel_thought do
