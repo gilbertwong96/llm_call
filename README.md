@@ -75,7 +75,10 @@ client = MyApp.Groq.client(api_key: System.fetch_env!("GROQ_API_KEY"))
 An endpoint that returns text and images is still **one** chat codec
 (`modalities: [:text, :image]`); a different request shape — Imagen's `predict`,
 OpenAI Images — is a second codec selected per call, declared alongside the first
-under the same `base_url`:
+under the same `base_url`. The same key carries a second *protocol* when a vendor
+serves part of its catalog elsewhere: Google's plan models answer on the
+`interactions` endpoint, so `examples/gemini.ex` declares
+`ultra: LlmCall.Dialect.Gemini.Interactions` next to `chat:` and `images:`.
 
 ```elixir
 media_request = %LlmCall.Media.Request{

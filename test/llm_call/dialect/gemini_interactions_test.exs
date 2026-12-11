@@ -180,13 +180,13 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     for {effort, wire} <- [low: "low", medium: "medium", high: "high", xhigh: "xhigh"] do
       request =
         struct(text_request(),
-          params: %{max_tokens: 65536},
+          params: %{max_tokens: 65_536},
           reasoning: %LlmCall.Reasoning{effort: effort},
           tool_choice: :auto
         )
 
       assert %{
-               "max_output_tokens" => 65536,
+               "max_output_tokens" => 65_536,
                "thinking_level" => ^wire,
                "tool_choice" => "auto"
              } = encode(request).body["generation_config"]
@@ -288,6 +288,13 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
                struct(text_request(), provider_options: %{thought_signature: :maybe}),
                %Config{}
              )
+  end
+
+  test "a reasoning budget the endpoint cannot carry is refused" do
+    request = struct(text_request(), reasoning: %LlmCall.Reasoning{budget_tokens: 1024})
+
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(request, %Config{})
   end
 
   test "a monthly allowance is exhausted, not retryable, and says which period" do

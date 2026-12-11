@@ -51,6 +51,11 @@ defmodule LlmCall.Dialect.ConformanceTest do
        %{
          text: &Fixtures.GeminiGenerateContent.text_chunks/0,
          tools: &Fixtures.GeminiGenerateContent.tool_chunks/0
+       }},
+      {LlmCall.Dialect.Gemini.Interactions, "gemini-4-hydrogen", Fixtures.GeminiInteractions,
+       %{
+         text: &Fixtures.GeminiInteractions.text_chunks/0,
+         tools: &Fixtures.GeminiInteractions.tool_chunks/0
        }}
     ]
   end

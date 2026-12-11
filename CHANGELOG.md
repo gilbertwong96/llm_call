@@ -6,6 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `LlmCall.Dialect.Gemini.Interactions` — the protocol Google's plan models answer on
+  (`POST /v1beta/interactions:createPerUserQuota`), which serves `gemini-4-hydrogen` and
+  siblings that `generateContent` does not. It encodes the endpoint's flat step list
+  (`user_input`, `thought`, `model_output`, `function_call`, `function_result`) and
+  decodes its step-based stream onto the canonical event union. A `function_call` needs
+  the `thought` signature that precedes it, so a hand-built turn is refused unless the
+  caller asks for the endpoint's sentinel with `provider_options: %{thought_signature:
+  :skip}`; a decoded turn replays without help because the decoder fills the signature.
+- The four ways a plan call fails are distinguishable through `LlmCall.Error.reason`:
+  `{:quota_exhausted, period}`, `:model_not_on_plan` and `:reauthentication_required`. An
+  ordinary per-minute `429` keeps `reason: nil` and stays retryable, and the allowance's
+  reset time stays where the client already puts it, in `retry_after_ms`.
+
+### Changed
+
+- `LlmCall.Error.reason` is no longer transport-only. A codec may set it for a
+  `:provider` verdict its wire carries that `code` cannot name; every other kind still
+  leaves it `nil`, and `status` stays client-only. `LlmCall.Conformance.assert_error/2`
+  now allows that shape, so an out-of-tree adapter that sets a reason for any other kind
+  is still rejected.
+
 ## 0.10.0 - 2026-12-09
 
 ### Added

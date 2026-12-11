@@ -780,11 +780,21 @@ defmodule LlmCall.CodecConformanceTest do
       end
     end
 
-    test "rejects a reason on a codec error" do
-      error = %LlmCall.Error{kind: :provider, message: "bad", reason: :econnrefused}
+    test "accepts a provider verdict as a reason" do
+      for reason <- [:model_not_on_plan, {:quota_exhausted, :monthly}] do
+        error = %LlmCall.Error{kind: :provider, message: "bad", reason: reason}
 
-      assert_raise ExUnit.AssertionError, ~r/only the transport knows/, fn ->
-        LlmCall.Conformance.assert_error(error, "probe")
+        assert :ok == LlmCall.Conformance.assert_error(error, "probe")
+      end
+    end
+
+    test "rejects a reason on a kind that has no verdict of its own" do
+      for kind <- [:validation, :invalid_response] do
+        error = %LlmCall.Error{kind: kind, message: "bad", reason: :econnrefused}
+
+        assert_raise ExUnit.AssertionError, ~r/unless it is a :provider verdict/, fn ->
+          LlmCall.Conformance.assert_error(error, "probe")
+        end
       end
     end
 

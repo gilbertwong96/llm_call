@@ -84,8 +84,10 @@ defmodule LlmCall.Conformance do
 
   The status is always `nil` — only the transport knows the HTTP status — and a
   provider code is normalized to a string or `nil`, whatever the wire type was.
-  A codec never sets `reason` either; it is the client's structured transport
-  reason.
+  `reason` belongs to the client for a `:transport` failure: only the transport
+  knows why a connection failed. A codec may set it for a `:provider` verdict the
+  canonical `code` cannot carry — a protocol's own classification, such as a plan
+  failure — and must leave it `nil` for every other kind.
   """
   @spec assert_error(Error.t() | term(), String.t()) :: :ok
   def assert_error(%Error{} = error, label) do
@@ -111,9 +113,7 @@ defmodule LlmCall.Conformance do
              "#{label} must not set error status: only the transport knows the HTTP status, " <>
                "got: #{inspect(error.status)}"
 
-      assert is_nil(error.reason),
-             "#{label} must not set error reason: only the transport knows it, " <>
-               "got: #{inspect(error.reason)}"
+      assert_codec_reason(error, label)
     end
 
     assert is_boolean(error.retryable?),
@@ -127,6 +127,18 @@ defmodule LlmCall.Conformance do
 
   def assert_error(other, label) do
     flunk("#{label} must return a %LlmCall.Error{}, got: #{inspect(other)}")
+  end
+
+  defp assert_codec_reason(%Error{kind: :provider, reason: reason}, label) do
+    assert is_nil(reason) or is_atom(reason) or is_tuple(reason),
+           "#{label} provider error reason must be an atom, a tuple or nil, " <>
+             "got: #{inspect(reason)}"
+  end
+
+  defp assert_codec_reason(%Error{kind: kind, reason: reason}, label) do
+    assert is_nil(reason),
+           "#{label} must not set error reason unless it is a :provider verdict, " <>
+             "got: #{inspect(reason)} on kind #{inspect(kind)}"
   end
 
   @doc "Asserts that usage is `nil` or canonical, with non-negative integer counts."

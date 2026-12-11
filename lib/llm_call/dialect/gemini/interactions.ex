@@ -121,9 +121,8 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
              @codec,
              &validate_tool_spec/1,
              &validate_tool_choice/2
-           ),
-         :ok <- validate_provider_options(request.provider_options, config) do
-      :ok
+           ) do
+      validate_provider_options(request.provider_options, config)
     end
   end
 
@@ -152,9 +151,8 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
            key -> key
          end) do
       nil ->
-        with :ok <- validate_store(Map.get(options, :store, false)),
-             :ok <- validate_thought_signature(Map.get(options, :thought_signature, :require)) do
-          :ok
+        with :ok <- validate_store(Map.get(options, :store, false)) do
+          validate_thought_signature(Map.get(options, :thought_signature, :require))
         end
 
       key ->
@@ -200,14 +198,24 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp validate_reasoning(%Reasoning{} = reasoning) do
     with :ok <- validate_effort(reasoning.effort),
-         :ok <- validate_summary(reasoning.summary),
-         :ok <- validate_reasoning_options(reasoning.provider_options) do
-      :ok
+         :ok <- validate_budget(reasoning.budget_tokens),
+         :ok <- validate_summary(reasoning.summary) do
+      validate_reasoning_options(reasoning.provider_options)
     end
   end
 
   defp validate_reasoning(other) do
     Helpers.error(@codec, "reasoning must be a LlmCall.Reasoning, got: #{inspect(other)}")
+  end
+
+  defp validate_budget(nil), do: :ok
+
+  defp validate_budget(budget) do
+    Helpers.error(
+      @codec,
+      "this protocol selects a thinking level, not a token budget; " <>
+        "reasoning budget_tokens #{inspect(budget)} cannot be expressed"
+    )
   end
 
   defp validate_effort(nil), do: :ok

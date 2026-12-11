@@ -793,16 +793,24 @@ MiniMax's numeric code stringified). `status` is the HTTP status, and **only the
 client sets it**: a codec never sees the response status, so it always leaves it
 `nil`.
 
-`reason` is the structured counterpart of a `:transport` message, and only the
-client sets it: `{:unknown_pool, name}` when the configured Finch pool is not
+`reason` is a structured verdict about the failure. The client sets it for a
+`:transport` failure: `{:unknown_pool, name}` when the configured Finch pool is not
 running, `:pool_timeout` when the pool was saturated and the request was never
 sent, `:exception` when the HTTP transport raised, `:disconnected` when the
 Responses WebSocket is not connected, `{:interrupted, why}` when an in-flight
 lane was dropped, `{:connection_exited, why}` when the WebSocket connection
 process ended, and otherwise the transport's own reason (`:econnrefused`,
-`:timeout`, `:closed`, `:nxdomain`, `{:tls_alert, ...}`). A codec leaves it
-`nil`, and so does a failure that carries a `status`. Match on `reason` instead
-of parsing `message`; a non-transport error never sets it.
+`:timeout`, `:closed`, `:nxdomain`, `{:tls_alert, ...}`). Match on `reason` instead
+of parsing `message`.
+
+A codec sets it only for a `:provider` verdict its own wire carries that `code`
+cannot name, and leaves it `nil` for every other kind. `Gemini.Interactions` is
+the reference: `{:quota_exhausted, :monthly | :per_30_days | :weekly | :daily}`,
+`:model_not_on_plan` and `:reauthentication_required`. Those are four failures a
+caller has to tell apart, and all four arrive as one of two HTTP statuses whose
+provider string is the same `RESOURCE_EXHAUSTED` for two of them, so neither
+`status` nor `code` separates them. A `:validation` or `:invalid_response` error
+never sets `reason`, and a failure that carries a `status` still reports it.
 
 #### 8.9.1 Why `:pool_timeout` is a reason and not an `:exception`
 
