@@ -120,12 +120,13 @@ The mapping from a `tool_call` module into those specs is the library's job:
 `LlmCall.Tools.expand/2` returns one spec per declared tool, in declaration
 order, and `LlmCall.Tools.normalize_request/2` applies it to a whole request. The
 projection follows `codec.info().protocol`: `:openai_chat` and `:openai_responses`
-take the schema `ToolCall.emit/3` renders for OpenAI, `:gemini_generate_content`
-the one it renders for Gemini, and any other protocol the neutral schema
-`ToolCall.describe/2` returns. The spec keeps `name`, `description` and
-`parameters`; the codec supplies its own tool envelope. So a Gemini request
-needs no manual schema projection step, and the Gemini codec still validates its
-OpenAPI subset and answers `:validation` for constructs it cannot send.
+take the schema `ToolCall.emit/3` renders for OpenAI, `:gemini_generate_content` and
+`:gemini_interactions` the one it renders for Gemini, and any other protocol the
+neutral schema `ToolCall.describe/2` returns. The spec keeps `name`, `description`
+and `parameters`; the codec supplies its own tool envelope. So a Gemini request needs
+no manual schema projection step, and both Gemini codecs validate the OpenAPI subset
+they share — `LlmCall.Dialect.Gemini.Schema` — answering `:validation` for constructs
+they cannot send.
 
 `tools` is normalized for the caller by `complete/3`, `stream/3`, `encode/3`,
 `validate_request/3`, `init_stream/3`, and
@@ -659,11 +660,11 @@ boolean) and `provider_options`.
   provider-specific schema struct. It must already be in the selected codec's
   dialect when the caller builds the spec; a `tool_call` module in
   `Request.tools` is projected by the library instead (§2.3), and `strict: true`
-  there asks `tool_call` for OpenAI's strict subset. The Gemini codec validates
-  the OpenAPI subset and returns `:validation`
-  for a lowercase `type`, `additionalProperties`, `$ref`/`$defs`, `prefixItems`,
-  `oneOf`, `const`, `allOf` or `not`. OpenAI's `strict: true` mismatch is not
-  locally detectable and remains a provider error. `nil` is valid for a built-in
+  there asks `tool_call` for OpenAI's strict subset. Both Gemini codecs validate
+  the OpenAPI subset they share (`LlmCall.Dialect.Gemini.Schema`) and return
+  `:validation` for a lowercase `type`, `additionalProperties`, `$ref`/`$defs`,
+  `prefixItems`, `oneOf`, `const`, `allOf` or `not`. OpenAI's `strict: true` mismatch
+  is not locally detectable and remains a provider error. `nil` is valid for a built-in
   tool that has no function schema.
 - `kind: :function` is the normal function-tool case.
 - `kind: :builtin` is a provider-hosted tool (web search, grounding, server

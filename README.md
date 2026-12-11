@@ -38,7 +38,7 @@ or a batch into vectors.
 ```elixir
 def deps do
   [
-    {:llm_call, "~> 0.10.0"}
+    {:llm_call, "~> 0.11.0"}
   ]
 end
 ```
@@ -75,10 +75,29 @@ client = MyApp.Groq.client(api_key: System.fetch_env!("GROQ_API_KEY"))
 An endpoint that returns text and images is still **one** chat codec
 (`modalities: [:text, :image]`); a different request shape — Imagen's `predict`,
 OpenAI Images — is a second codec selected per call, declared alongside the first
-under the same `base_url`. The same key carries a second *protocol* when a vendor
-serves part of its catalog elsewhere: Google's plan models answer on the
-`interactions` endpoint, so `examples/gemini.ex` declares
-`ultra: LlmCall.Dialect.Gemini.Interactions` next to `chat:` and `images:`.
+under the same `base_url`.
+
+A second *protocol* under the same `base_url` is a different matter: it is only
+safe when it shares the host's auth shape. Google's plan models answer on the
+`interactions` endpoint, which takes an OAuth access token while
+`generateContent` and Imagen's `predict` take an API key in `x-goog-api-key`. One
+declaration cannot carry both — `api_key:` adds the declared header and nothing
+replaces it — so a provider serving all three sends the token as an API key and
+the endpoint answers 401 with nothing naming the mistake. `examples/gemini.ex`
+declares `ultra: LlmCall.Dialect.Gemini.Interactions` to show a host-level
+declaration, and says in its own docs that this is the wrong shape for it;
+`examples/gemini_interactions.ex` is the one to copy:
+
+```elixir
+defmodule MyApp.GeminiPlan do
+  use LlmCall.Provider,
+    base_url: "https://generativelanguage.googleapis.com",
+    auth: :bearer,
+    codecs: [chat: LlmCall.Dialect.Gemini.Interactions]
+end
+
+client = MyApp.GeminiPlan.client(api_key: System.fetch_env!("GEMINI_ACCESS_TOKEN"))
+```
 
 ```elixir
 media_request = %LlmCall.Media.Request{
@@ -760,13 +779,14 @@ Approvals, audits and timeouts stay in `tool_call`, and the follow-up request st
 with you: the library does not run an agent loop.
 
 The projection follows the codec, so no per-provider step is left to the caller:
-the two OpenAI protocols get the schema `ToolCall.emit/3` renders for OpenAI,
-Gemini the one rendered for Gemini, and any other protocol the neutral
+the two OpenAI protocols get the schema `ToolCall.emit/3` renders for OpenAI, both
+Gemini protocols the one rendered for Gemini, and any other protocol the neutral
 `ToolCall.describe/2` schema. That is why Gemini needs no manual projection step,
 and a schema the protocol cannot express is a `:validation` error instead of a
 request the provider refuses — Gemini rejects a lowercase `type`,
 `additionalProperties`, `$ref`/`$defs`, `prefixItems`, `oneOf`, `const`, `allOf`
-or `not`.
+or `not`. The subset is one module, `LlmCall.Dialect.Gemini.Schema`, so both Gemini
+codecs refuse the same constructs.
 
 Every entry point that forwards a request to a codec expands `tools` first:
 `complete/3`, `stream/3`, `encode/3`, `validate_request/3`, `init_stream/3` and

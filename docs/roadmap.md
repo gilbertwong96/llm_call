@@ -296,7 +296,8 @@ A second Google protocol. The plan models — `gemini-4-hydrogen`, `gemini-4-neo
 answer on `POST /v1beta/interactions:createPerUserQuota`, which takes one flat list of
 conversation *steps* rather than role-tagged messages, and streams steps rather than
 candidates. `LlmCall.Dialect.Gemini.Interactions` encodes and decodes that shape, and
-passes the same conformance suite as the five protocols beside it.
+runs the same codec conformance suite as the four protocols beside it that have chunk
+fixtures — Bedrock Converse keeps its own frame-level suite.
 
 Two things only this protocol needs. A `function_call` must follow a `thought` carrying
 the model's signature, so the codec refuses a hand-built call with no signed thought
@@ -304,17 +305,48 @@ unless the caller asks for the endpoint's `skip_thought_signature_validator` sen
 with `provider_options: %{thought_signature: :skip}` — the decoder fills the signature,
 so a replayed turn needs nothing. And a plan call fails in four ways: two share `429`
 and the provider string `RESOURCE_EXHAUSTED`, so `LlmCall.Error.reason` gained a
-codec-produced verdict — `{:quota_exhausted, period}`, `:model_not_on_plan` and
-`:reauthentication_required` — while an ordinary per-minute `429` keeps
-`reason: nil` and `retryable?: true`.
+codec-produced verdict — `{:quota_exhausted, period}`, `:model_not_on_plan`,
+`:reauthentication_required` and `:plan_unavailable` — while an ordinary per-minute
+`429` keeps `reason: nil` and `retryable?: true`.
 
 The allowance's reset time is not a codec verdict: `Retry-After` never reaches
 `decode_error/2`, and the client already parses it into `retry_after_ms`.
 
-Not in it: DPoP. The access token is the caller's, as with every other dialect, but a
-DPoP proof has to be minted per request from the method, the URL and the body, and
-`auth: {module, function}` receives only the key. That hook is its own change to
-`Provider`/`HTTP`.
+Not in it: DPoP itself — the token is the caller's and a proof is a module they write —
+but the seam it needed landed here. `auth: {:signer, module, opts}` hands the outbound
+request, after the body is serialized, to any module exporting `sign/2`, and
+`{:sigv4, opts}` became that seam's first instance. A DPoP proof is now a provider
+declaration rather than a change to `Provider`/`HTTP`. Credential acquisition, refresh
+and a retry after a `401` that carries a `DPoP-Nonce` stay the caller's, because the
+library never retries.
+
+### 11.1 Wire assumptions this release could not verify
+
+Four things the code now relies on, none of which a reader of this repository can
+check. Each was inferred from evidence in the tree rather than from the endpoint's own
+documentation, and each is written down so a later caller who hits the endpoint for
+real can correct it without re-deriving it.
+
+- **The `interactions` endpoint accepts Gemini's OpenAPI subset.** The codec validates
+  a function's `parameters` through `LlmCall.Dialect.Gemini.Schema`, the same subset
+  `generateContent` enforces. The evidence is that both sit under one host and one
+  `v1beta`, and that the README and `docs/design.md` already promised "a schema the
+  protocol cannot express is a `:validation` error instead of a request the provider
+  refuses". If the endpoint takes plain JSON Schema instead, both the projection
+  `LlmCall.Tools` applies to a protocol and this validation are wrong for it.
+- **`step.stop` may carry a call's whole `arguments`.** Both shapes are read — a JSON
+  string and the object the non-streaming decoder returns — but the object shape is
+  inferred from `decode_response/2`, not from a streamed frame that was seen.
+- **A thought signature arrives whole, in one frame.** If the endpoint splits it, the
+  fold documented on `LlmCall.StreamDelta.Thinking` keeps only the last part
+  (`delta.signature || block.signature`). That fold is the caller's — the library emits
+  the deltas and assembles tool calls only — so it is a convention to revise, not a
+  function to fix.
+- **The four plan model ids.** `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`
+  and `gemini-3.5-flash-lite` are named here. Only `gemini-4-hydrogen` is ever used as
+  a model — the conformance fixture and the codec's tests send it; `gemini-4-neon`
+  appears once, as text inside a `400` message the error decoder classifies; the other
+  two appear in no code at all. None was checked against Google's catalogue.
 
 ## 12. Further operation families
 

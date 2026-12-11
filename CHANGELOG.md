@@ -6,6 +6,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-11
+
+### Breaking changes
+
+- `LlmCall.Client.signer` is now `nil | LlmCall.Auth.Signer.Declaration.t()` instead of
+  `nil | %{service: String.t(), region: String.t()}`. A caller that reads `client.signer`
+  or hand-builds the struct has to change with it; `{:sigv4, opts}` declarations do not.
+  The declaration is a struct rather than a map because its two fields have different
+  exposure: `opts` — the obvious place for a signing key — stays out of `Inspect`, while
+  `module` is printed, so a log line still says which signer ran.
+- `LlmCall.Dialect.OpenAI.Responses.Connection` refuses a signed client with
+  `{:error, :signed_websocket_unsupported}`; the atom was `:sigv4_websocket_unsupported`,
+  which named one signer for what is now any of them.
+- `api_key:` is refused for `{:sigv4, opts}` and `{:signer, module, opts}` auth. Neither
+  shape reads it, so the key was dropped without a word and the request went out with only
+  the signer's credential — or with none at all, when the signer reads none. `credentials:`
+  is where a signer looks, and a client that passed both now fails at `client/1` instead
+  of silently discarding one.
+- An error body that decodes to anything but an object — an array, a string, a number,
+  `false` — now reaches `decode_error/2` on both the streaming and the non-streaming
+  path, where it used to be reported as `kind: :transport` with *"body is not a JSON
+  object"*. A JSON `null` still carries nothing to classify and stays a `:transport`
+  error. Every reference codec answers an unrecognized payload with
+  `kind: :invalid_response`, so a caller that branches on `kind` for a malformed body
+  reads a different value. The widening is what lets
+  `LlmCall.Dialect.Gemini.Interactions` read Google's array-shaped `401` and `403`.
+
 ### Added
 
 - `LlmCall.Dialect.Gemini.Interactions` — the protocol Google's plan models answer on
@@ -16,10 +43,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the `thought` signature that precedes it, so a hand-built turn is refused unless the
   caller asks for the endpoint's sentinel with `provider_options: %{thought_signature:
   :skip}`; a decoded turn replays without help because the decoder fills the signature.
+  A `tool_call` module is projected into Gemini's schema dialect, the same one
+  `generateContent` gets, and its `parameters` are validated against the subset both
+  codecs share — a construct Gemini cannot express is a local `:validation` error.
 - The four ways a plan call fails are distinguishable through `LlmCall.Error.reason`:
-  `{:quota_exhausted, period}`, `:model_not_on_plan` and `:reauthentication_required`. An
-  ordinary per-minute `429` keeps `reason: nil` and stays retryable, and the allowance's
-  reset time stays where the client already puts it, in `retry_after_ms`.
+  `{:quota_exhausted, period}`, `:model_not_on_plan`, `:reauthentication_required` and
+  `:plan_unavailable`. An ordinary per-minute `429` keeps `reason: nil` and stays
+  retryable, and the allowance's reset time stays where the client already puts it, in
+  `retry_after_ms`.
 - `auth: {:signer, module, opts}` declares any module whose `sign/2` returns the request
   to send, so auth that depends on the encoded request — a DPoP proof, an AWS signature —
   has a seam instead of a hard-coded special case. The signer sees
@@ -29,6 +60,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   seam's first instance.
 - `LlmCall.Auth.Signer` is the behaviour behind that shape. `LlmCall.Auth.SigV4`
   declares it and changes nothing else.
+- `LlmCall.Dialect.Gemini.Schema` holds the OpenAPI subset Gemini accepts as a
+  function's `parameters`. Both Gemini codecs validate through it, so the same schema is
+  refused by either one, and the error names the codec that asked.
 
 ### Changed
 
@@ -36,21 +70,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `:provider` verdict its wire carries that `code` cannot name; every other kind still
   leaves it `nil`, and `status` stays client-only. `LlmCall.Conformance.assert_error/2`
   now allows that shape, so an out-of-tree adapter that sets a reason for any other kind
-  is still rejected.
-- `LlmCall.Client.signer` is now `nil | LlmCall.Auth.Signer.Declaration.t()` instead of
-  `nil | %{service: String.t(), region: String.t()}`. A caller that reads `client.signer`
-  or hand-builds the struct has to change with it; `{:sigv4, opts}` declarations do not.
-  The declaration is a struct rather than a map because its two fields have different
-  exposure: `opts` — the obvious place for a signing key — stays out of `Inspect`, while
-  `module` is printed, so a log line still says which signer ran.
+  is still rejected. No codec that shipped before this release sets one, so no existing
+  caller sees a different value.
 - A signer that raises, throws or exits, or returns something other than
   `{:ok, %LlmCall.HTTP.Request{}}` or `{:error, %LlmCall.Error{}}`, fails the call with a
   `:validation` error naming the module, instead of letting the failure escape. A
   `credentials:` function that fails any of those three ways is reported separately,
   under its own name.
-- `LlmCall.Dialect.OpenAI.Responses.Connection` refuses a signed client with
-  `{:error, :signed_websocket_unsupported}`; the atom was `:sigv4_websocket_unsupported`,
-  which named one signer for what is now any of them.
 
 ### Fixed
 
@@ -74,7 +100,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ErrorInfo.reason` is read for `ACCESS_TOKEN_SCOPE_INSUFFICIENT` and
   `SERVICE_DISABLED`, a `400` that says the request is not supported joins the
   per-user-quota one, a zero limit named in the message counts, and a body that arrives
-  as a JSON array of `google.rpc.Status` objects is read from its first element. A `402`,
+  as a JSON array — each element wrapping a `google.rpc.Status` in an `error` key — is
+  read from its first element. A `402`,
   a `403` with no more specific signal, and a disabled project are the new
   `:plan_unavailable` verdict — distinct from `:model_not_on_plan`, because the account
   has no eligible plan and switching models does not help.
@@ -84,8 +111,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   configure — including `tool_choice` when there are no tools. An `arguments_delta` reads
   `arguments` rather than preferring `text`.
 - `LlmCall` and `LlmCall.Stream` hand a decoded error body to `decode_error/2` whatever
-  its shape. `LlmCall.wire_value()` already admits a list, and Google's 401 and gateway
-  403 arrive as one, so the map-only match was refusing bodies the codec contract covers.
+  its shape, except a JSON `null`, which carries nothing to classify and is reported as
+  a `:transport` error keeping the status on both paths. `LlmCall.wire_value()` already
+  admits a list, and Google's 401 and gateway 403 arrive as one, so the map-only match
+  was refusing bodies the codec contract covers.
 - A request whose `params` or `provider_options` is not a map, or whose `tools` holds
   something that is not a `LlmCall.ToolSpec`, is now refused with a `:validation` error
   instead of raising `BadMapError` or `FunctionClauseError` out of
@@ -95,6 +124,54 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   already has.
 - A signer's `throw` or `exit` no longer escapes the call. `rescue` catches neither, and
   the seam's promise is that caller-supplied code fails one call rather than the process.
+- `LlmCall.Dialect.Gemini.Interactions` keeps a thought signature that arrives on
+  `step.start`. `content_start` carries no delta, so the signature now rides a
+  `thinking_delta` whose `text` is `""`; dropping it left a streamed thought that
+  `validate_request/2` then refused to replay, while the non-streaming decoder read the
+  same field.
+- The same codec needs `interaction.completed` to finish a stream. `[DONE]` alone used to
+  end it as a finished turn carrying no usage, no stop reason and no id; it is now an
+  `:invalid_response` error, which is what a missing terminator already was for every
+  other reference codec. A block whose `step.stop` never arrived is closed before
+  `interaction.completed` emits its terminal events.
+- The same codec reads an interaction status it does not name as `stop_reason: :error`
+  rather than `:unknown`, so a failed interaction is not reported as a finished turn. A
+  status that is absent still reads as `:unknown`.
+- The same codec no longer folds a typed delta into a block that does not own it: a delta
+  whose index has no open block, or whose type is not that block's, stays a raw event.
+- `LlmCall.Stream` reports a JSON `null` error body as a `:transport` error keeping the
+  status, which is what `LlmCall.complete/3` already did. It used to hand `nil` to
+  `decode_error/2`, so the same response read as `:invalid_response` on one path and
+  `:transport` on the other.
+- `LlmCall.Dialect.Gemini.Interactions` no longer swallows why an interaction was
+  incomplete. Only a `incomplete_details.reason` naming a token or length limit produced
+  a verdict, so a content-policy stop read as `:unknown` off the stream path and as `nil`
+  — a value outside the canonical union — on it, while `generateContent` reports the same
+  family as `:content_filter` and a failed generation as `:error`. Both paths now agree,
+  and an incomplete interaction with no cause at all reads as `:unknown` rather than
+  `nil`.
+- The same codec keeps the arguments of a call delivered whole on `step.stop`. The
+  non-streaming decoder reads that field as the object it is, while the streaming one
+  read it as text and dropped an object, so the call finalised as a success carrying
+  `arguments: %{}` and no error. An object on the stop is now encoded for the assembler
+  to parse back, which is what an `arguments_delta` fragment already was.
+- The same codec no longer drops a frame it does not model. An `event_type` outside the
+  ones it names reached the caller as silence, unlike an index-less step, an unowned
+  delta or an unmodelled step type, all of which already arrive as a
+  `LlmCall.StreamDelta.Raw{}`. A map frame now arrives that way too.
+- `LlmCall.Conformance.assert_error/2` refuses a `:provider` verdict that reuses a
+  transport reason. `Error.reason` has two producers sharing one namespace, and the rule
+  that an adapter must not reuse the transport's vocabulary is stated in `LlmCall.Error`,
+  in `LlmCall.Conformance` and in `docs/design.md` — but only the type was checked, so
+  `%LlmCall.Error{kind: :provider, reason: :econnrefused}` passed. It is refused against
+  the vocabulary `LlmCall.Error` already carries, and an out-of-tree adapter that reuses
+  one now fails conformance.
+- `LlmCall.Auth.Signer` no longer says the query travels separately from `url`. The
+  request a signer is handed already carries the query in its URL, encoded for the wire;
+  `:query` is the map to canonicalise from, because the two encodings differ and SigV4's
+  canonical form sorts after encoding and writes a space as `%20` where the URL has `+`.
+  A signer that read the documented contract and appended `:query` to `request.url` would
+  have signed a URL carrying the query twice.
 
 ## 0.10.0 - 2026-12-09
 
