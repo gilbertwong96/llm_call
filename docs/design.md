@@ -80,6 +80,12 @@ Providers do not agree on:
 - an authentication manager: it does not acquire, refresh, or scope credentials. A
   signer is not one — signing is a property of the request, and `auth: {:signer,
   module, opts}` is how a caller supplies it
+- an error-body unframer: a non-2xx body is decoded as JSON, and one that is not
+  JSON is reported as a `:transport` error that keeps the status and
+  `retry_after_ms`. A provider that answers a streaming request's error in its
+  stream's own framing therefore loses the provider's message and any
+  `Error.reason` verdict, and a `429` reads as retryable. Unframing it would be a
+  new core concept with one known user, so it waits for a second one
 - a tool executor
 - an approval, timeout, or audit system
 - an agent loop, memory, prompt-template, or chain framework
