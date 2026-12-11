@@ -71,10 +71,18 @@ defmodule LlmCall.Fixtures.GeminiInteractions do
 
   def text_chunks do
     [
-      %{"type" => "step.start", "index" => 0, "step" => %{"type" => "model_output"}},
-      %{"type" => "step.delta", "index" => 0, "delta" => %{"type" => "text", "text" => "Hello"}},
-      %{"type" => "step.delta", "index" => 0, "delta" => %{"type" => "text", "text" => " there"}},
-      %{"type" => "step.stop", "index" => 0},
+      %{"event_type" => "step.start", "index" => 0, "step" => %{"type" => "model_output"}},
+      %{
+        "event_type" => "step.delta",
+        "index" => 0,
+        "delta" => %{"type" => "text", "text" => "Hello"}
+      },
+      %{
+        "event_type" => "step.delta",
+        "index" => 0,
+        "delta" => %{"type" => "text", "text" => " there"}
+      },
+      %{"event_type" => "step.stop", "index" => 0},
       completed(),
       "[DONE]"
     ]
@@ -82,24 +90,24 @@ defmodule LlmCall.Fixtures.GeminiInteractions do
 
   def tool_chunks do
     [
-      %{"type" => "step.start", "index" => 0, "step" => %{"type" => "thought"}},
+      %{"event_type" => "step.start", "index" => 0, "step" => %{"type" => "thought"}},
       %{
-        "type" => "step.delta",
+        "event_type" => "step.delta",
         "index" => 0,
         "delta" => %{"type" => "thought_signature", "signature" => "thought-sig"}
       },
-      %{"type" => "step.stop", "index" => 0},
+      %{"event_type" => "step.stop", "index" => 0},
       %{
-        "type" => "step.start",
+        "event_type" => "step.start",
         "index" => 1,
         "step" => %{"type" => "function_call", "id" => "call_1", "name" => "read"}
       },
       %{
-        "type" => "step.delta",
+        "event_type" => "step.delta",
         "index" => 1,
-        "delta" => %{"type" => "arguments_delta", "text" => ~s({"path":"a.txt"})}
+        "delta" => %{"type" => "arguments_delta", "text" => ~s"{\"path\":\"a.txt\"}"}
       },
-      %{"type" => "step.stop", "index" => 1},
+      %{"event_type" => "step.stop", "index" => 1},
       completed(),
       "[DONE]"
     ]
@@ -107,7 +115,7 @@ defmodule LlmCall.Fixtures.GeminiInteractions do
 
   defp completed do
     %{
-      "type" => "interaction.completed",
+      "event_type" => "interaction.completed",
       "interaction" => %{
         "id" => "intq_text",
         "status" => "completed",

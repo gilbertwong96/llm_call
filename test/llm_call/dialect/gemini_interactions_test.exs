@@ -561,12 +561,12 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "an index-less step frame keeps its payload rather than opening a block" do
     {_state, events} =
       run_stream([
-        %{"type" => "step.start", "step" => %{"type" => "thought"}},
+        %{"event_type" => "step.start", "step" => %{"type" => "thought"}},
         %{
-          "type" => "step.start",
+          "event_type" => "step.start",
           "step" => %{"type" => "function_call", "id" => "c1", "name" => "f"}
         },
-        %{"type" => "step.stop", "step" => %{"id" => "c1", "name" => "f"}},
+        %{"event_type" => "step.stop", "step" => %{"id" => "c1", "name" => "f"}},
         "[DONE]"
       ])
 
@@ -595,9 +595,13 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "step.start opens content, step.delta carries text, step.stop closes it" do
     {_state, events} =
       run_stream([
-        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "model_output"}},
-        %{"type" => "step.delta", "index" => 0, "delta" => %{"type" => "text", "text" => "Hi"}},
-        %{"type" => "step.stop", "index" => 0},
+        %{"event_type" => "step.start", "index" => 0, "step" => %{"type" => "model_output"}},
+        %{
+          "event_type" => "step.delta",
+          "index" => 0,
+          "delta" => %{"type" => "text", "text" => "Hi"}
+        },
+        %{"event_type" => "step.stop", "index" => 0},
         "[DONE]"
       ])
 
@@ -611,14 +615,17 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "a thought summary and its signature both arrive as thinking deltas" do
     {_state, events} =
       run_stream([
-        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "thought"}},
+        %{"event_type" => "step.start", "index" => 0, "step" => %{"type" => "thought"}},
         %{
-          "type" => "step.delta",
+          "event_type" => "step.delta",
           "index" => 0,
-          "delta" => %{"type" => "thought_summary", "text" => "hm"}
+          "delta" => %{
+            "type" => "thought_summary",
+            "content" => %{"type" => "text", "text" => "hm"}
+          }
         },
         %{
-          "type" => "step.delta",
+          "event_type" => "step.delta",
           "index" => 0,
           "delta" => %{"type" => "thought_signature", "signature" => "sig"}
         },
@@ -635,16 +642,16 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     {_state, events} =
       run_stream([
         %{
-          "type" => "step.start",
+          "event_type" => "step.start",
           "index" => 0,
           "step" => %{"type" => "function_call", "id" => "call_1", "name" => "read"}
         },
         %{
-          "type" => "step.delta",
+          "event_type" => "step.delta",
           "index" => 0,
-          "delta" => %{"type" => "arguments_delta", "text" => ~s({"path":)}
+          "delta" => %{"type" => "arguments_delta", "text" => ~s"{\"path\":"}
         },
-        %{"type" => "step.stop", "index" => 0},
+        %{"event_type" => "step.stop", "index" => 0},
         "[DONE]"
       ])
 
@@ -658,9 +665,9 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "a step that names itself only when it stops is not lost" do
     {_state, events} =
       run_stream([
-        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "function_call"}},
+        %{"event_type" => "step.start", "index" => 0, "step" => %{"type" => "function_call"}},
         %{
-          "type" => "step.stop",
+          "event_type" => "step.stop",
           "index" => 0,
           "step" => %{"type" => "function_call", "id" => "call_2", "name" => "write"}
         },
@@ -678,7 +685,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     {_state, events} =
       run_stream([
         %{
-          "type" => "interaction.completed",
+          "event_type" => "interaction.completed",
           "interaction" => %{
             "id" => "intq_1",
             "status" => "completed",
@@ -716,7 +723,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     assert {_state, [%{delta: %{stop_reason: :tool_calls}}, %{type: :message_stop}]} =
              run_stream([
                %{
-                 "type" => "interaction.completed",
+                 "event_type" => "interaction.completed",
                  "interaction" => %{"status" => "requires_action"}
                }
              ])
@@ -724,7 +731,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     assert {_state, [%{delta: %{stop_reason: nil}}, %{type: :message_stop}]} =
              run_stream([
                %{
-                 "type" => "interaction.completed",
+                 "event_type" => "interaction.completed",
                  "interaction" => %{"status" => "incomplete"}
                }
              ])
@@ -734,7 +741,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     assert {_state, [%{delta: %{stop_reason: :max_tokens}}, %{type: :message_stop}]} =
              run_stream([
                %{
-                 "type" => "interaction.completed",
+                 "event_type" => "interaction.completed",
                  "interaction" => %{
                    "status" => "incomplete",
                    "incomplete_details" => %{"reason" => "max_output_tokens"}
@@ -744,7 +751,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   end
 
   test "a stream that ends without [DONE] is an invalid response" do
-    {state, _events} = run_stream([%{"type" => "step.stop", "index" => 0}])
+    {state, _events} = run_stream([%{"event_type" => "step.stop", "index" => 0}])
 
     assert {:error, %Error{kind: :invalid_response}} =
              Interactions.finish_stream(state, %Config{})
@@ -762,10 +769,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "a completed interaction is not truncated just because [DONE] never came" do
     {state, _events} =
       run_stream([
-        %{
-          "type" => "interaction.completed",
-          "interaction" => %{"status" => "completed"}
-        }
+        %{"event_type" => "interaction.completed", "interaction" => %{"status" => "completed"}}
       ])
 
     assert {:ok, [], _state} = Interactions.finish_stream(state, %Config{})
@@ -783,8 +787,8 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "a step the codec does not model arrives as raw and closes nothing" do
     {_state, events} =
       run_stream([
-        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "citation"}},
-        %{"type" => "step.stop", "index" => 0},
+        %{"event_type" => "step.start", "index" => 0, "step" => %{"type" => "citation"}},
+        %{"event_type" => "step.stop", "index" => 0},
         "[DONE]"
       ])
 
@@ -796,11 +800,11 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     {_state, events} =
       run_stream([
         %{
-          "type" => "step.start",
+          "event_type" => "step.start",
           "index" => 0,
           "step" => %{"type" => "function_call", "id" => "call_1", "name" => "read"}
         },
-        %{"type" => "step.stop", "index" => 0},
+        %{"event_type" => "step.stop", "index" => 0},
         "[DONE]"
       ])
 
@@ -811,7 +815,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "a delta the codec does not model arrives as raw, never as silence" do
     {_state, events} =
       run_stream([
-        %{"type" => "step.delta", "index" => 0, "delta" => %{"type" => "citation"}},
+        %{"event_type" => "step.delta", "index" => 0, "delta" => %{"type" => "citation"}},
         "[DONE]"
       ])
 
@@ -822,7 +826,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "an error event becomes a typed error" do
     assert {:error, %Error{kind: :provider}} =
              Interactions.decode_stream_event(
-               %{"type" => "error", "error" => %{"message" => "boom", "code" => 500}},
+               %{"event_type" => "error", "error" => %{"message" => "boom", "code" => 500}},
                %Config{},
                elem(Interactions.init_stream(struct(text_request(), stream: true), %Config{}), 1)
              )

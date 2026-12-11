@@ -691,7 +691,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   def decode_stream_event(
-        %{"type" => "step.start"} = term,
+        %{"event_type" => "step.start"} = term,
         %Config{} = config,
         %StreamState{} = state
       ) do
@@ -714,7 +714,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   def decode_stream_event(
-        %{"type" => "step.delta"} = term,
+        %{"event_type" => "step.delta"} = term,
         %Config{} = config,
         %StreamState{} = state
       ) do
@@ -733,7 +733,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   def decode_stream_event(
-        %{"type" => "step.stop"} = term,
+        %{"event_type" => "step.stop"} = term,
         %Config{} = config,
         %StreamState{} = state
       ) do
@@ -764,7 +764,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   def decode_stream_event(
-        %{"type" => "interaction.completed"} = term,
+        %{"event_type" => "interaction.completed"} = term,
         %Config{} = config,
         %StreamState{} = state
       ) do
@@ -795,7 +795,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     {:ok, events, StreamState.new(__MODULE__, data)}
   end
 
-  def decode_stream_event(%{"type" => "error"} = term, %Config{} = config, %StreamState{}) do
+  def decode_stream_event(%{"event_type" => "error"} = term, %Config{} = config, %StreamState{}) do
     {:error, decode_error(%{"error" => term["error"] || %{}}, config)}
   end
 
@@ -853,7 +853,8 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   defp delta_event(%{"type" => "thought_summary"} = delta, index, term, config) do
-    text = optional_text(delta["text"]) || ""
+    text = thought_summary_text(delta["content"])
+
     Helpers.event(:thinking_delta, index, %StreamDelta.Thinking{text: text}, term, config)
   end
 
@@ -883,6 +884,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   defp delta_event(delta, index, term, config) do
     Helpers.event(:message_delta, index, %StreamDelta.Raw{data: delta}, term, config)
   end
+
+  # The summary arrives as a content block rather than a bare string.
+  defp thought_summary_text(%{"type" => "text", "text" => text}) when is_binary(text), do: text
+  defp thought_summary_text(_content), do: ""
 
   defp closing_delta(step, index, call, term, config) do
     if step["id"] || step["call_id"] || step["name"] do
