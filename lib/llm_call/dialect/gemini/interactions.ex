@@ -500,9 +500,80 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   @impl true
   @spec decode_response(LlmCall.wire_value(), Config.t()) ::
           {:ok, Response.t()} | {:error, Error.t()}
-  def decode_response(_payload, %Config{}) do
-    Helpers.error(@codec, "the interactions response decoder is not implemented")
+  def decode_response(%{"interaction" => %{} = interaction} = payload, %Config{} = config) do
+    with {:ok, content} <- decode_steps(interaction["steps"]) do
+      {:ok,
+       %Response{
+         id: Helpers.id(interaction["id"]),
+         content: content,
+         stop_reason: stop_reason(interaction) || :unknown,
+         usage: decode_usage(interaction["usage"]),
+         raw: Helpers.capture_response(config, payload)
+       }}
+    end
   end
+
+  def decode_response(_payload, %Config{}) do
+    {:error, invalid_response("response has no interaction")}
+  end
+
+  defp decode_steps(nil), do: {:ok, []}
+
+  defp decode_steps(steps) when is_list(steps) do
+    {:ok, Enum.flat_map(steps, &decode_step/1)}
+  end
+
+  defp decode_steps(_steps), do: {:error, invalid_response("interaction steps must be a list")}
+
+  defp decode_step(%{"type" => "thought"} = step) do
+    [
+      %Content.Thinking{
+        text: summary_text(step["summary"]),
+        signature: Helpers.id(step["signature"])
+      }
+    ]
+  end
+
+  defp decode_step(%{"type" => "model_output"} = step), do: decode_content(step["content"])
+
+  defp decode_step(%{"type" => "function_call"} = step) do
+    [
+      %ToolCall{
+        id: Helpers.id(step["id"]),
+        name: Helpers.id(step["name"]),
+        arguments: map_or_nil(step["arguments"])
+      }
+    ]
+  end
+
+  defp decode_step(%{"type" => type} = step) when is_binary(type) do
+    [%Content.Raw{type: type, data: step}]
+  end
+
+  defp decode_step(%{} = step), do: [%Content.Raw{data: step}]
+  defp decode_step(_step), do: []
+
+  defp decode_content(parts) when is_list(parts) do
+    Enum.flat_map(parts, fn
+      %{"type" => "text", "text" => text} when is_binary(text) -> [%Content.Text{text: text}]
+      %{} = part -> [%Content.Raw{type: optional_text(part["type"]), data: part}]
+      _part -> []
+    end)
+  end
+
+  defp decode_content(_parts), do: []
+
+  defp summary_text(summary) when is_list(summary) do
+    Enum.map_join(summary, "", fn
+      %{"text" => text} when is_binary(text) -> text
+      _part -> ""
+    end)
+  end
+
+  defp summary_text(_summary), do: ""
+
+  defp map_or_nil(%{} = value), do: value
+  defp map_or_nil(_value), do: nil
 
   @impl true
   @spec decode_error(LlmCall.wire_value(), Config.t()) :: Error.t()

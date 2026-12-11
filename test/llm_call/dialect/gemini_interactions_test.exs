@@ -569,4 +569,82 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
                elem(Interactions.init_stream(struct(text_request(), stream: true), %Config{}), 1)
              )
   end
+
+  test "a completed interaction decodes into text, thinking, usage and a stop reason" do
+    payload = %{
+      "interaction" => %{
+        "id" => "intq_1",
+        "status" => "completed",
+        "steps" => [
+          %{
+            "type" => "thought",
+            "signature" => "sig",
+            "summary" => [%{"type" => "text", "text" => "why"}]
+          },
+          %{"type" => "model_output", "content" => [%{"type" => "text", "text" => "answer"}]}
+        ],
+        "usage" => %{"total_input_tokens" => 3, "total_output_tokens" => 5, "total_tokens" => 8}
+      }
+    }
+
+    assert {:ok, %LlmCall.Response{} = response} =
+             Interactions.decode_response(payload, %Config{})
+
+    assert [%Content.Thinking{text: "why", signature: "sig"}, %Content.Text{text: "answer"}] =
+             response.content
+
+    assert %{input_tokens: 3, output_tokens: 5, total_tokens: 8} = response.usage
+    assert :end_turn == response.stop_reason
+    assert "intq_1" == response.id
+  end
+
+  test "a function_call step decodes to a tool call with an object as its arguments" do
+    payload = %{
+      "interaction" => %{
+        "status" => "requires_action",
+        "steps" => [
+          %{
+            "type" => "function_call",
+            "id" => "call_1",
+            "name" => "read",
+            "arguments" => %{"path" => "a.txt"}
+          }
+        ]
+      }
+    }
+
+    assert {:ok, %{content: [%ToolCall{} = call], stop_reason: :tool_calls}} =
+             Interactions.decode_response(payload, %Config{})
+
+    assert %{id: "call_1", name: "read", arguments: %{"path" => "a.txt"}, raw_arguments: nil} =
+             call
+  end
+
+  test "a step the codec does not model round-trips as raw" do
+    payload = %{
+      "interaction" => %{
+        "status" => "completed",
+        "steps" => [%{"type" => "citation", "uri" => "https://example.com"}]
+      }
+    }
+
+    assert {:ok, %{content: [%Content.Raw{type: "citation"} = raw]}} =
+             Interactions.decode_response(payload, %Config{})
+
+    assert %{"uri" => "https://example.com"} = raw.data
+  end
+
+  test "a body with no interaction is an invalid response, not a fabricated one" do
+    assert {:error, %Error{kind: :invalid_response}} =
+             Interactions.decode_response(%{"not" => "an interaction"}, %Config{})
+  end
+
+  test "raw is captured only when the policy asks for it" do
+    payload = %{"interaction" => %{"status" => "completed", "steps" => []}}
+
+    assert {:ok, %{raw: nil}} = Interactions.decode_response(payload, %Config{})
+
+    assert {:ok, %{raw: ^payload}} =
+             Interactions.decode_response(payload, Config.new(capture_raw: :response))
+  end
 end
