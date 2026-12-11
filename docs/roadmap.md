@@ -302,10 +302,11 @@ Two things only this protocol needs. A `function_call` must follow a `thought` c
 the model's signature, so the codec refuses a hand-built call with no signed thought
 unless the caller asks for the endpoint's `skip_thought_signature_validator` sentinel
 with `provider_options: %{thought_signature: :skip}` — the decoder fills the signature,
-so a replayed turn needs nothing. And a plan call fails in four ways that share two HTTP
-statuses, so `LlmCall.Error.reason` gained a codec-produced verdict:
-`{:quota_exhausted, period}`, `:model_not_on_plan` and `:reauthentication_required`,
-while an ordinary per-minute `429` keeps `reason: nil` and `retryable?: true`.
+so a replayed turn needs nothing. And a plan call fails in four ways: two share `429`
+and the provider string `RESOURCE_EXHAUSTED`, so `LlmCall.Error.reason` gained a
+codec-produced verdict — `{:quota_exhausted, period}`, `:model_not_on_plan` and
+`:reauthentication_required` — while an ordinary per-minute `429` keeps
+`reason: nil` and `retryable?: true`.
 
 The allowance's reset time is not a codec verdict: `Retry-After` never reaches
 `decode_error/2`, and the client already parses it into `retry_after_ms`.

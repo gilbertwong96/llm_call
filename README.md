@@ -793,7 +793,7 @@ declares `builtin_tools: :passthrough`:
 
 ## Dialect adapters
 
-Five **reference adapters** — the dialect families the IR is written against:
+Six **reference adapters** — the dialect families the IR is written against:
 
 | Dialect | Module |
 | --- | --- |
@@ -801,6 +801,7 @@ Five **reference adapters** — the dialect families the IR is written against:
 | OpenAI Responses | `LlmCall.Dialect.OpenAI.Responses` |
 | Anthropic Messages | `LlmCall.Dialect.Anthropic.Messages` |
 | Gemini GenerateContent | `LlmCall.Dialect.Gemini.GenerateContent` |
+| Gemini interactions | `LlmCall.Dialect.Gemini.Interactions` |
 | Bedrock Converse | `LlmCall.Dialect.Bedrock.Converse` |
 
 And four **vendored media adapters**, which ship with the library but are not part

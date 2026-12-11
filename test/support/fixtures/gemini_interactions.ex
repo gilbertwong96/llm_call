@@ -38,6 +38,11 @@ defmodule LlmCall.Fixtures.GeminiInteractions do
         "status" => "requires_action",
         "steps" => [
           %{
+            "type" => "thought",
+            "signature" => "thought-sig",
+            "summary" => [%{"type" => "text", "text" => "reading a.txt"}]
+          },
+          %{
             "type" => "function_call",
             "id" => "call_1",
             "name" => "read",
@@ -77,17 +82,24 @@ defmodule LlmCall.Fixtures.GeminiInteractions do
 
   def tool_chunks do
     [
+      %{"type" => "step.start", "index" => 0, "step" => %{"type" => "thought"}},
+      %{
+        "type" => "step.delta",
+        "index" => 0,
+        "delta" => %{"type" => "thought_signature", "signature" => "thought-sig"}
+      },
+      %{"type" => "step.stop", "index" => 0},
       %{
         "type" => "step.start",
-        "index" => 0,
+        "index" => 1,
         "step" => %{"type" => "function_call", "id" => "call_1", "name" => "read"}
       },
       %{
         "type" => "step.delta",
-        "index" => 0,
+        "index" => 1,
         "delta" => %{"type" => "arguments_delta", "text" => ~s({"path":"a.txt"})}
       },
-      %{"type" => "step.stop", "index" => 0},
+      %{"type" => "step.stop", "index" => 1},
       completed(),
       "[DONE]"
     ]

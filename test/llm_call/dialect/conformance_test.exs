@@ -119,13 +119,12 @@ defmodule LlmCall.Dialect.ConformanceTest do
 
   test "every reference codec assembles streamed tool calls" do
     for {codec, model, _fixtures, chunks} <- streaming_codecs() do
-      assert :ok =
-               Conformance.assert_tool_call_assembly(
-                 codec,
-                 request(model, stream: true),
-                 chunks.tools.(),
-                 1
-               )
+      streaming = request(model, stream: true)
+
+      assert :ok = Conformance.assert_tool_call_assembly(codec, streaming, chunks.tools.(), 1)
+
+      # Assembly reads the fragments; it does not check what a `tool_call_stop` carries.
+      assert :ok = Conformance.assert_stream(codec, streaming, chunks.tools.())
     end
   end
 end

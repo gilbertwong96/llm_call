@@ -45,6 +45,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   @param_keys [:max_tokens]
   @signature_options [:require, :skip]
   @signature_sentinel "skip_thought_signature_validator"
+  @content_steps ~w(thought model_output)
 
   @retryable_codes ~w(RESOURCE_EXHAUSTED UNAVAILABLE INTERNAL DEADLINE_EXCEEDED)
 
@@ -64,11 +65,11 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   def capabilities(%Request{}, %Config{}) do
     %Capabilities{
       tools: true,
-      builtin_tools: :passthrough,
+      builtin_tools: false,
       parallel_tool_calls: true,
       tool_choice: true,
       structured_output: :none,
-      modalities: [:text, :image],
+      modalities: [:text],
       image_input: %Capabilities.Input{inline: true},
       file_input: %Capabilities.Input{},
       reasoning: %ReasoningCapabilities{
@@ -106,10 +107,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   @impl true
   @spec validate_request(Request.t(), Config.t()) :: :ok | {:error, Error.t()}
   def validate_request(%Request{} = request, %Config{} = config) do
-    with :ok <- validate_messages(request.messages),
-         :ok <- validate_parts(request.messages),
-         :ok <- validate_signatures(request),
-         :ok <- Helpers.validate_modalities(request.modalities, [:text, :image], @codec),
+    with :ok <- Helpers.validate_model(request.model, @codec),
+         :ok <- Helpers.validate_messages(request.messages, @codec),
+         :ok <- Helpers.validate_parts(request.messages, @codec, &validate_part/2),
+         :ok <- Helpers.validate_modalities(request.modalities, [:text], @codec),
          :ok <- validate_output(request.output),
          :ok <- validate_params(request.params),
          :ok <- validate_reasoning(request.reasoning),
@@ -121,16 +122,11 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
              @codec,
              &validate_tool_spec/1,
              &validate_tool_choice/2
-           ) do
+           ),
+         :ok <- validate_signatures(request) do
       validate_provider_options(request.provider_options, config)
     end
   end
-
-  defp validate_messages([]) do
-    Helpers.error(@codec, "a request needs at least one message")
-  end
-
-  defp validate_messages(messages) when is_list(messages), do: :ok
 
   defp validate_provider_options(options, %Config{}) do
     with :ok <- Helpers.validate_options(options, @codec, "provider_options"),
@@ -147,16 +143,11 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp validate_known_options(options) do
     case Enum.find_value(Map.keys(options), fn
-           key when key in [:store, :thought_signature] -> nil
+           :thought_signature -> nil
            key -> key
          end) do
-      nil ->
-        with :ok <- validate_store(Map.get(options, :store, false)) do
-          validate_thought_signature(Map.get(options, :thought_signature, :require))
-        end
-
-      key ->
-        Helpers.error(@codec, "provider option #{inspect(key)} is not supported")
+      nil -> validate_thought_signature(Map.get(options, :thought_signature, :require))
+      key -> Helpers.error(@codec, "provider option #{inspect(key)} is not supported")
     end
   end
 
@@ -168,11 +159,6 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
       "provider option :thought_signature must be :require or :skip, got: #{inspect(policy)}"
     )
   end
-
-  defp validate_store(value) when is_boolean(value), do: :ok
-
-  defp validate_store(_value),
-    do: Helpers.error(@codec, "provider option :store must be a boolean")
 
   defp validate_output(:text), do: :ok
 
@@ -242,55 +228,58 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     Helpers.error(@codec, "reasoning provider_options is not supported by this protocol")
   end
 
-  defp validate_tool_spec(%ToolSpec{name: name}) when is_binary(name) and name != "", do: :ok
+  defp validate_tool_spec(%ToolSpec{kind: :builtin, name: name}) do
+    Helpers.error(
+      @codec,
+      "a builtin tool #{inspect(name)} is not supported by this protocol"
+    )
+  end
+
+  defp validate_tool_spec(%ToolSpec{kind: :function, name: name} = spec)
+       when is_binary(name) and name != "" do
+    with :ok <- validate_tool_strict(spec), do: validate_tool_options(spec)
+  end
 
   defp validate_tool_spec(%ToolSpec{name: name}) do
     Helpers.error(@codec, "tool name must be a non-empty string, got: #{inspect(name)}")
   end
 
+  defp validate_tool_strict(%ToolSpec{strict: nil}), do: :ok
+
+  defp validate_tool_strict(%ToolSpec{strict: strict}) do
+    Helpers.error(@codec, "tool strict: #{inspect(strict)} cannot be expressed by this protocol")
+  end
+
+  defp validate_tool_options(%ToolSpec{provider_options: options}) when map_size(options) == 0,
+    do: :ok
+
+  defp validate_tool_options(%ToolSpec{provider_options: options}) do
+    Helpers.error(
+      @codec,
+      "tool provider_options #{inspect(Map.keys(options))} cannot be expressed by this protocol"
+    )
+  end
+
   defp validate_tool_choice(choice, tools),
     do: Helpers.validate_tool_choice(choice, tools, @codec)
 
-  defp validate_parts(messages) do
-    Helpers.first_error(messages, fn
-      %Message{role: role, content: content} when role in [:user, :assistant] ->
-        if is_list(content) do
-          Helpers.first_error(content, &validate_part(&1, role))
-        else
-          Helpers.error(@codec, "message content must be a list")
-        end
+  defp validate_part(:user, %Content.Image{source: {:base64, data}}) when is_binary(data), do: :ok
 
-      %Message{role: role} ->
-        Helpers.error(@codec, "message role #{inspect(role)} is not supported")
-
-      other ->
-        Helpers.error(@codec, "messages must be LlmCall.Message structs, got: #{inspect(other)}")
-    end)
+  defp validate_part(role, %Content.Image{}) do
+    Helpers.error(@codec, "image input in a #{inspect(role)} turn must be inline base64")
   end
 
-  defp validate_part(%Content.Text{text: text}, _role) when is_binary(text), do: :ok
-
-  defp validate_part(%Content.Image{source: {:base64, data}}, _role) when is_binary(data), do: :ok
-
-  defp validate_part(%Content.Image{}, _role) do
-    Helpers.error(@codec, "image input must be inline base64")
+  defp validate_part(_role, %Content.File{}) do
+    Helpers.error(@codec, "file input is not supported by this protocol")
   end
 
-  defp validate_part(%Content.Thinking{text: text}, :assistant) when is_binary(text), do: :ok
-
-  defp validate_part(%ToolCall{} = call, :assistant), do: validate_call(call)
-
-  defp validate_part(%ToolResult{} = result, :user), do: validate_result(result)
-
-  defp validate_part(%Content.Raw{data: %{}}, _role), do: :ok
-
-  defp validate_part(%module{}, role) do
-    Helpers.error(@codec, "a #{inspect(role)} turn cannot carry #{inspect(module)}")
+  defp validate_part(_role, %Content.Video{}) do
+    Helpers.error(@codec, "video input is not supported by this protocol")
   end
 
-  defp validate_part(other, role) do
-    Helpers.error(@codec, "a #{inspect(role)} turn cannot carry #{inspect(other)}")
-  end
+  defp validate_part(:assistant, %ToolCall{} = call), do: validate_call(call)
+  defp validate_part(:user, %ToolResult{} = result), do: validate_result(result)
+  defp validate_part(_role, _part), do: :ok
 
   defp validate_call(%ToolCall{name: name}) when is_binary(name) and name != "", do: :ok
 
@@ -298,9 +287,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     Helpers.error(@codec, "tool call name must be a non-empty string, got: #{inspect(name)}")
   end
 
-  defp validate_result(%ToolResult{call_id: call_id, name: name})
-       when is_binary(call_id) and is_binary(name),
-       do: :ok
+  defp validate_result(%ToolResult{call_id: call_id, name: name} = result)
+       when is_binary(call_id) and call_id != "" and is_binary(name) and name != "" do
+    Helpers.validate_tool_result_content(result.content, @codec)
+  end
 
   defp validate_result(%ToolResult{call_id: call_id, name: name}) do
     Helpers.error(
@@ -361,7 +351,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     {:ok,
      %{
        "model" => request.model,
-       "store" => Map.get(request.provider_options, :store, false),
+       "store" => false,
        "stream" => request.stream,
        "generation_config" => generation_config(request),
        "input" => encode_steps(request.messages, signature_policy(request))
@@ -386,7 +376,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
         "type" => "function",
         "name" => spec.name,
         "description" => spec.description,
-        "parameters" => spec.parameters
+        "parameters" => spec.parameters || %{}
       }
     end)
   end
@@ -700,22 +690,41 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     type = optional_text(step["type"])
     data = %{data | steps: Map.put(data.steps, index, type)}
 
-    {event_type, delta} =
+    events =
       case type do
         "function_call" ->
-          {:tool_call_start,
-           %StreamDelta.ToolCall{
-             index: index,
-             id: Helpers.id(step["id"] || step["call_id"]),
-             name: Helpers.id(step["name"])
-           }}
+          [
+            Helpers.event(
+              :tool_call_start,
+              index,
+              %StreamDelta.ToolCall{
+                index: index,
+                id: Helpers.id(step["id"] || step["call_id"]),
+                name: Helpers.id(step["name"])
+              },
+              term,
+              config
+            )
+          ]
+
+        type when type in @content_steps ->
+          [Helpers.event(:content_start, index, nil, term, config)]
 
         _other ->
-          {:content_start, nil}
+          # A step type the IR cannot model keeps its payload rather than opening a
+          # content block nothing will fill.
+          [
+            Helpers.event(
+              :message_delta,
+              index,
+              %StreamDelta.Raw{data: step},
+              term,
+              config
+            )
+          ]
       end
 
-    {:ok, [Helpers.event(event_type, index, delta, term, config)],
-     StreamState.new(__MODULE__, data)}
+    {:ok, events, StreamState.new(__MODULE__, data)}
   end
 
   def decode_stream_event(
@@ -743,15 +752,21 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
     case closing do
       "function_call" ->
+        call = tool_call_delta(step, index)
+
         events =
-          closing_delta(step, index, term, config) ++
-            [Helpers.event(:tool_call_stop, index, nil, term, config)]
+          closing_delta(step, index, call, term, config) ++
+            [Helpers.event(:tool_call_stop, index, call, term, config)]
 
         {:ok, events, StreamState.new(__MODULE__, data)}
 
-      _other ->
+      type when type in @content_steps ->
         {:ok, [Helpers.event(:content_stop, index, nil, term, config)],
          StreamState.new(__MODULE__, data)}
+
+      _other ->
+        # The start already carried the step as raw; there is no block to close.
+        {:ok, [], StreamState.new(__MODULE__, data)}
     end
   end
 
@@ -791,6 +806,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     {:error, decode_error(%{"error" => term["error"] || %{}}, config)}
   end
 
+  def decode_stream_event(%{"error" => %{}} = term, %Config{} = config, %StreamState{}) do
+    {:error, decode_error(term, config)}
+  end
+
   def decode_stream_event(_term, _config, %StreamState{} = state), do: {:ok, [], state}
 
   @impl true
@@ -800,7 +819,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     data = StreamState.data(state)
 
     cond do
-      not data.finished? ->
+      not (data.finished? or data.stopped?) ->
         {:error, invalid_response("stream ended without [DONE]")}
 
       not data.stopped? ->
@@ -849,19 +868,21 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     Helpers.event(:message_delta, index, %StreamDelta.Raw{data: delta}, term, config)
   end
 
-  defp closing_delta(step, index, term, config) do
+  defp closing_delta(step, index, call, term, config) do
     if step["id"] || step["call_id"] || step["name"] do
-      call = %StreamDelta.ToolCall{
-        index: index,
-        id: Helpers.id(step["id"] || step["call_id"]),
-        name: Helpers.id(step["name"]),
-        arguments: optional_text(step["arguments"])
-      }
-
       [Helpers.event(:tool_call_delta, index, call, term, config)]
     else
       []
     end
+  end
+
+  defp tool_call_delta(step, index) do
+    %StreamDelta.ToolCall{
+      index: index,
+      id: Helpers.id(step["id"] || step["call_id"]),
+      name: Helpers.id(step["name"]),
+      arguments: optional_text(step["arguments"])
+    }
   end
 
   defp decode_usage(%{} = wire) do

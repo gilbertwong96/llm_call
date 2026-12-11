@@ -11,7 +11,7 @@ Module namespace: `LlmCall`
 codecs, and a one-call client on Finch whose JSON layer is replaceable.
 
 The library ships the canonical IR, the codec behaviours, the conformance
-suites, five **reference adapters** — the dialect families the IR is written
+suites, six **reference adapters** — the dialect families the IR is written
 against — and a set of **vendored media adapters**. Provider coverage is still
 not a goal: the IR's value comes from the breadth of knowledge behind it, not
 from the breadth of shipped code. A vendored adapter tracks its provider's API;
@@ -548,15 +548,15 @@ A response that can be decoded but not sent back makes a tool loop impossible, s
 which content parts a codec accepts in an assistant message is part of the
 contract. The answers differ because the request shapes do:
 
-| Part | OpenAI Chat | OpenAI Responses | Anthropic Messages | Gemini GenerateContent |
-| --- | --- | --- | --- | --- |
-| `Content.Text` | yes | yes | yes | yes |
-| `ToolCall` | yes | yes | yes | yes |
-| `Content.Thinking` with `signature` and `id` | yes | yes | yes | yes |
-| `Content.Thinking` with `id`, without `signature` | yes | yes | rejected | yes |
-| `Content.Thinking` with `signature`, without `id` | yes | rejected | yes | yes |
-| `Content.Thinking` without either | yes | rejected | rejected | yes |
-| `Content.Raw` | rejected | yes | yes | yes |
+| Part | OpenAI Chat | OpenAI Responses | Anthropic Messages | Gemini GenerateContent | Gemini interactions |
+| --- | --- | --- | --- | --- | --- |
+| `Content.Text` | yes | yes | yes | yes | yes |
+| `ToolCall` | yes | yes | yes | yes | yes, but only after a signed `Content.Thinking` |
+| `Content.Thinking` with `signature` and `id` | yes | yes | yes | yes | yes |
+| `Content.Thinking` with `id`, without `signature` | yes | yes | rejected | yes | rejected |
+| `Content.Thinking` with `signature`, without `id` | yes | rejected | yes | yes | yes |
+| `Content.Thinking` without either | yes | rejected | rejected | yes | rejected |
+| `Content.Raw` | rejected | yes | yes | yes | yes |
 
 "Rejected" is a `:validation` error that names the part, never a silent drop.
 OpenAI's Chat wire is a closed set, so no provider-specific block can go back in
@@ -807,10 +807,12 @@ A codec sets it only for a `:provider` verdict its own wire carries that `code`
 cannot name, and leaves it `nil` for every other kind. `Gemini.Interactions` is
 the reference: `{:quota_exhausted, :monthly | :per_30_days | :weekly | :daily}`,
 `:model_not_on_plan` and `:reauthentication_required`. Those are four failures a
-caller has to tell apart, and all four arrive as one of two HTTP statuses whose
-provider string is the same `RESOURCE_EXHAUSTED` for two of them, so neither
-`status` nor `code` separates them. A `:validation` or `:invalid_response` error
-never sets `reason`, and a failure that carries a `status` still reports it.
+caller has to tell apart. Two of them share `429` and the provider string
+`RESOURCE_EXHAUSTED`, so neither `status` nor `code` separates a spent monthly
+allowance from a per-minute limit; the other two arrive under `400` and
+`401`/`403`, where the message alone distinguishes them. A `:validation` or
+`:invalid_response` error never sets `reason`, and a failure that carries a
+`status` still reports it.
 
 #### 8.9.1 Why `:pool_timeout` is a reason and not an `:exception`
 

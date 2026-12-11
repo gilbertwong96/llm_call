@@ -142,13 +142,30 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     assert %{"arguments" => %{"path" => "a.txt"}} = function_call
   end
 
+  # A tool result answers the call in the immediately preceding turn, so every test that
+  # sends one builds that pair. The assistant turn carries the signature the endpoint
+  # requires before a call.
+  defp tool_loop(result) do
+    call = %ToolCall{id: "call_1", name: "read", arguments: %{}}
+
+    struct(text_request(),
+      messages: [
+        %Message{role: :user, content: [%Content.Text{text: "go"}]},
+        %Message{
+          role: :assistant,
+          content: [%Content.Thinking{text: "why", signature: "sig"}, call]
+        },
+        %Message{role: :user, content: [result]}
+      ]
+    )
+  end
+
   test "a function_result carries call_id, name, result and is_error" do
     result = %ToolResult{call_id: "call_1", name: "read", content: "ok", is_error: false}
 
-    assert [%{"type" => "function_result"} = step] =
-             encode(struct(text_request(), messages: [%Message{role: :user, content: [result]}]))
-             |> Map.fetch!(:body)
-             |> Map.fetch!("input")
+    assert %{"type" => "function_result"} =
+             step =
+             List.last(encode(tool_loop(result)).body["input"])
 
     assert %{
              "call_id" => "call_1",
@@ -156,6 +173,18 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
              "result" => "ok",
              "is_error" => false
            } = step
+  end
+
+  test "the body always writes store false, because the codec is stateless" do
+    assert false == encode(text_request()).body["store"]
+
+    assert {:error, %Error{message: message}} =
+             Interactions.validate_request(
+               struct(text_request(), provider_options: %{store: true}),
+               %Config{}
+             )
+
+    assert message =~ "wire key"
   end
 
   test "system becomes a string, and a list of text parts is joined" do
@@ -273,13 +302,85 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   end
 
   test "a function_result without a name is refused" do
-    result = %ToolResult{call_id: "call_1", content: "ok"}
-
-    assert {:error, %Error{kind: :validation}} =
+    assert {:error, %Error{kind: :validation, message: message}} =
              Interactions.validate_request(
-               struct(text_request(), messages: [%Message{role: :user, content: [result]}]),
+               tool_loop(%ToolResult{call_id: "call_1", content: "ok"}),
                %Config{}
              )
+
+    assert message =~ "call_id and name"
+  end
+
+  test "a function_result whose call_id answers no call is refused" do
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Interactions.validate_request(
+               tool_loop(%ToolResult{call_id: "call_9", name: "read", content: "ok"}),
+               %Config{}
+             )
+
+    assert message =~ "call_9"
+  end
+
+  test "a tool result whose content is not text is refused instead of raising" do
+    result = %ToolResult{
+      call_id: "call_1",
+      name: "read",
+      content: [%Content.Image{source: {:base64, "AA=="}, media_type: "image/png"}]
+    }
+
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(tool_loop(result), %Config{})
+  end
+
+  test "a model is required" do
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(struct(text_request(), model: nil), %Config{})
+  end
+
+  test "a message with no content part is refused" do
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(
+               struct(text_request(), messages: [%Message{role: :user}]),
+               %Config{}
+             )
+  end
+
+  test "a builtin tool is refused rather than rendered as a function" do
+    spec = %LlmCall.ToolSpec{kind: :builtin, name: "web_search"}
+
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(struct(text_request(), tools: [spec]), %Config{})
+
+    refute Interactions.capabilities(%Request{}, %Config{}).builtin_tools
+  end
+
+  test "an output modality the protocol does not carry is refused" do
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(
+               struct(text_request(), modalities: [:image]),
+               %Config{}
+             )
+  end
+
+  test "a decoded tool response replays as an assistant turn without help" do
+    reply = LlmCall.Fixtures.GeminiInteractions.tool_response()
+
+    assert {:ok, %LlmCall.Response{content: content}} =
+             Interactions.decode_response(reply, %Config{})
+
+    request =
+      struct(text_request(),
+        messages: [
+          %Message{role: :user, content: [%Content.Text{text: "read a.txt"}]},
+          %Message{role: :assistant, content: content},
+          %Message{
+            role: :user,
+            content: [%ToolResult{call_id: "call_1", name: "read", content: "ok"}]
+          }
+        ]
+      )
+
+    assert :ok == Interactions.validate_request(request, %Config{})
   end
 
   test "an unknown thought_signature value is refused" do
@@ -555,6 +656,55 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
 
     assert {:ok, [%LlmCall.StreamEvent{type: :message_stop}], _state} =
              Interactions.finish_stream(state, %Config{})
+  end
+
+  test "a completed interaction is not truncated just because [DONE] never came" do
+    {state, _events} =
+      run_stream([
+        %{
+          "type" => "interaction.completed",
+          "interaction" => %{"status" => "completed"}
+        }
+      ])
+
+    assert {:ok, [], _state} = Interactions.finish_stream(state, %Config{})
+  end
+
+  test "an error event without a type discriminator is not dropped" do
+    assert {:error, %Error{kind: :provider}} =
+             Interactions.decode_stream_event(
+               %{"error" => %{"message" => "boom"}},
+               %Config{},
+               elem(Interactions.init_stream(struct(text_request(), stream: true), %Config{}), 1)
+             )
+  end
+
+  test "a step the codec does not model arrives as raw and closes nothing" do
+    {_state, events} =
+      run_stream([
+        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "citation"}},
+        %{"type" => "step.stop", "index" => 0},
+        "[DONE]"
+      ])
+
+    assert [%LlmCall.StreamEvent{type: :message_delta, delta: %LlmCall.StreamDelta.Raw{}}] =
+             events
+  end
+
+  test "a tool call stop carries a tool-call delta, as the event contract says" do
+    {_state, events} =
+      run_stream([
+        %{
+          "type" => "step.start",
+          "index" => 0,
+          "step" => %{"type" => "function_call", "id" => "call_1", "name" => "read"}
+        },
+        %{"type" => "step.stop", "index" => 0},
+        "[DONE]"
+      ])
+
+    assert %LlmCall.StreamEvent{type: :tool_call_stop, delta: %LlmCall.StreamDelta.ToolCall{}} =
+             List.last(events)
   end
 
   test "a delta the codec does not model arrives as raw, never as silence" do

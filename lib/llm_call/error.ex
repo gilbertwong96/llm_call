@@ -76,9 +76,12 @@ defmodule LlmCall.Error do
   it `nil` otherwise. `LlmCall.Dialect.Gemini.Interactions` is the reference for
   that: `{:quota_exhausted, :monthly | :per_30_days | :weekly | :daily}`,
   `:model_not_on_plan` and `:reauthentication_required`. Those are four failures a
-  caller has to tell apart, and all four arrive as one of two HTTP statuses. A
-  codec still leaves `status` alone; the client sets that, and a failure that has a
-  status but no codec verdict keeps `reason: nil`.
+  caller has to tell apart. Two of them share `429` and the provider string
+  `RESOURCE_EXHAUSTED`, so neither `status` nor `code` separates a spent monthly
+  allowance from a per-minute limit; the other two arrive under `400` and `401`/`403`,
+  where the message alone distinguishes them. A codec still leaves `status` alone; the
+  client sets that, and a failure that has a status but no codec verdict keeps
+  `reason: nil`.
   """
 
   @typedoc """

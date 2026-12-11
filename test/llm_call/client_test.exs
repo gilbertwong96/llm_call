@@ -733,5 +733,37 @@ defmodule LlmCall.ClientTest do
       assert {:error, %Error{kind: :provider, status: 404, retryable?: false}} =
                LlmCall.complete(client(), request())
     end
+
+    test "a codec's plan verdict survives the 429 the client attaches" do
+      # The union exists so a provider's new rate-limit code is not read as "do not
+      # retry". A plan verdict is the opposite case: the codec *has* classified the
+      # failure, and `429` is the status a monthly allowance also arrives under, so the
+      # status must not turn a spent allowance into a retry.
+      TestHTTP.put_response(
+        {:ok,
+         %{
+           status: 429,
+           headers: [],
+           body:
+             ~s({"error":{"code":429,"status":"RESOURCE_EXHAUSTED",) <>
+               ~s("message":"reached your monthly allowance","details":[) <>
+               ~s({"violations":[{"quotaId":"GenerateRequestsPerMonthPerUser"}]}]}})
+         }}
+      )
+
+      interactions =
+        LlmCall.TestInteractionsProvider.client(
+          base_url: TestHTTP.url(),
+          http_opts: [name: LlmCall.TestProvider.Finch]
+        )
+
+      assert {:error,
+              %Error{
+                kind: :provider,
+                status: 429,
+                reason: {:quota_exhausted, :monthly},
+                retryable?: false
+              }} = LlmCall.complete(interactions, request(model: "gemini-4-hydrogen"))
+    end
   end
 end

@@ -903,13 +903,16 @@ defmodule LlmCall do
 
   # The codec decided from the provider's own code, but a code it does not list
   # is not evidence against retrying: a `429` is a `429`. The status is a second
-  # signal, so the hint is the union rather than the codec's verdict alone.
+  # signal, so the hint is the union rather than the codec's verdict alone — unless
+  # the codec expressed a structured verdict, which the status cannot overrule:
+  # a monthly allowance and a per-minute limit share `429`, so the union would
+  # turn a spent allowance into a retry.
   defp with_status(%Error{} = error, status, retry_after_ms) do
     %{
       error
       | status: status,
         retry_after_ms: retry_after_ms,
-        retryable?: error.retryable? or Error.retryable_status?(status)
+        retryable?: error.retryable? or (is_nil(error.reason) and Error.retryable_status?(status))
     }
   end
 

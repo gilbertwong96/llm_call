@@ -410,13 +410,16 @@ defmodule LlmCall.Stream do
     retry_after = HTTP.retry_after_ms(state.headers)
 
     # Same union as the non-streaming path: a code the codec does not list is not
-    # evidence against retrying, so the status is a second signal.
+    # evidence against retrying, so the status is a second signal — unless the codec
+    # expressed a structured verdict, which the status cannot overrule.
     raise HTTP.Error,
       error: %{
         error
         | status: status,
           retry_after_ms: retry_after,
-          retryable?: error.retryable? or LlmCall.Error.retryable_status?(status)
+          retryable?:
+            error.retryable? or
+              (is_nil(error.reason) and LlmCall.Error.retryable_status?(status))
       }
   end
 
