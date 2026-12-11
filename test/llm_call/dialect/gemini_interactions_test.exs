@@ -9,7 +9,9 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     Content,
     Error,
     Message,
-    Request
+    Request,
+    ToolCall,
+    ToolResult
   }
 
   defp encode(request, config \\ %Config{}) do
@@ -71,5 +73,133 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
                  %Config{}
                )
     end
+  end
+
+  test "a user turn becomes one user_input step" do
+    assert [%{"type" => "user_input", "content" => [%{"type" => "text", "text" => "Hello"}]}] =
+             encode(text_request()).body["input"]
+  end
+
+  test "an image part keeps its media type and base64 data" do
+    message = %Message{
+      role: :user,
+      content: [
+        %Content.Text{text: "what is this"},
+        %Content.Image{source: {:base64, "AAA"}, media_type: "image/png"}
+      ]
+    }
+
+    assert [%{"content" => [_text, image]}] =
+             encode(struct(text_request(), messages: [message])).body["input"]
+
+    assert %{"type" => "image", "mime_type" => "image/png", "data" => "AAA"} = image
+  end
+
+  test "an assistant turn splits into thought, model_output and function_call steps" do
+    thinking = %Content.Thinking{text: "thinking", signature: "sig"}
+    text = %Content.Text{text: "answer"}
+
+    call = %ToolCall{
+      id: "call_1",
+      name: "read",
+      arguments: %{"path" => "a.txt"},
+      raw_arguments: ~s({"path":"a.txt"})
+    }
+
+    message = %Message{role: :assistant, content: [thinking, text, call]}
+
+    assert [thought, output, function_call] =
+             encode(struct(text_request(), messages: [message])).body["input"]
+
+    assert %{
+             "type" => "thought",
+             "signature" => "sig",
+             "summary" => [%{"type" => "text", "text" => "thinking"}]
+           } = thought
+
+    assert %{"type" => "model_output", "content" => [%{"type" => "text", "text" => "answer"}]} =
+             output
+
+    assert %{"type" => "function_call", "id" => "call_1", "name" => "read"} = function_call
+
+    assert %{"arguments" => %{"path" => "a.txt"}} = function_call
+  end
+
+  test "a function_result carries call_id, name, result and is_error" do
+    result = %ToolResult{call_id: "call_1", name: "read", content: "ok", is_error: false}
+
+    assert [%{"type" => "function_result"} = step] =
+             encode(struct(text_request(), messages: [%Message{role: :user, content: [result]}]))
+             |> Map.fetch!(:body)
+             |> Map.fetch!("input")
+
+    assert %{
+             "call_id" => "call_1",
+             "name" => "read",
+             "result" => "ok",
+             "is_error" => false
+           } = step
+  end
+
+  test "system becomes a string, and a list of text parts is joined" do
+    assert "be brief" ==
+             encode(struct(text_request(), system: "be brief")).body["system_instruction"]
+
+    joined =
+      encode(struct(text_request(), system: [%Content.Text{text: "a"}, %Content.Text{text: "b"}]))
+
+    assert "a\nb" == joined.body["system_instruction"]
+  end
+
+  test "a system the endpoint cannot carry is refused" do
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(
+               struct(text_request(), system: [%Content.Raw{type: "block", data: %{}}]),
+               %Config{}
+             )
+  end
+
+  test "generation_config maps max_tokens and the four thinking levels" do
+    for {effort, wire} <- [low: "low", medium: "medium", high: "high", xhigh: "xhigh"] do
+      request =
+        struct(text_request(),
+          params: %{max_tokens: 65536},
+          reasoning: %LlmCall.Reasoning{effort: effort},
+          tool_choice: :auto
+        )
+
+      assert %{
+               "max_output_tokens" => 65536,
+               "thinking_level" => ^wire,
+               "tool_choice" => "auto"
+             } = encode(request).body["generation_config"]
+    end
+  end
+
+  test "a summary request becomes thinking_summaries" do
+    request = struct(text_request(), reasoning: %LlmCall.Reasoning{effort: :high, summary: :auto})
+
+    assert %{"thinking_summaries" => "auto"} = encode(request).body["generation_config"]
+  end
+
+  test "no reasoning leaves thinking_level out rather than guessing one" do
+    refute Map.has_key?(encode(text_request()).body["generation_config"], "thinking_level")
+  end
+
+  test "a thinking level outside the endpoint's union is refused" do
+    for effort <- [:none, :minimal, :max] do
+      request = struct(text_request(), reasoning: %LlmCall.Reasoning{effort: effort})
+
+      assert {:error, %Error{kind: :validation}} =
+               Interactions.validate_request(request, %Config{})
+    end
+  end
+
+  test "an output shape the endpoint does not carry is refused" do
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(
+               struct(text_request(), output: :json_object),
+               %Config{}
+             )
   end
 end

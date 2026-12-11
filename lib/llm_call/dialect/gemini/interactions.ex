@@ -41,6 +41,9 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   @reserved_keys ~w(model store stream system_instruction tools generation_config input)
 
+  @efforts [:low, :medium, :high, :xhigh]
+  @param_keys [:max_tokens]
+
   @retryable_codes ~w(RESOURCE_EXHAUSTED UNAVAILABLE INTERNAL DEADLINE_EXCEEDED)
 
   @impl true
@@ -102,7 +105,20 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   @spec validate_request(Request.t(), Config.t()) :: :ok | {:error, Error.t()}
   def validate_request(%Request{} = request, %Config{} = config) do
     with :ok <- validate_messages(request.messages),
+         :ok <- validate_parts(request.messages),
          :ok <- Helpers.validate_modalities(request.modalities, [:text, :image], @codec),
+         :ok <- validate_output(request.output),
+         :ok <- validate_params(request.params),
+         :ok <- validate_reasoning(request.reasoning),
+         :ok <- Helpers.validate_system(request.system, @codec),
+         :ok <-
+           Helpers.validate_tools(
+             request.tools,
+             request.tool_choice,
+             @codec,
+             &validate_tool_spec/1,
+             &validate_tool_choice/2
+           ),
          :ok <- validate_provider_options(request.provider_options, config) do
       :ok
     end
@@ -117,7 +133,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   defp validate_provider_options(options, %Config{}) do
     with :ok <- Helpers.validate_options(options, @codec, "provider_options"),
          nil <- Enum.find(Map.keys(options), &Helpers.reserved_key?(&1, @reserved_keys)) do
-      validate_known_options(Map.keys(options))
+      validate_known_options(options)
     else
       key when is_binary(key) or is_atom(key) ->
         Helpers.error(@codec, "provider option #{inspect(key)} is a wire key")
@@ -127,10 +143,144 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     end
   end
 
-  defp validate_known_options([]), do: :ok
+  defp validate_known_options(options) do
+    case Enum.find_value(Map.keys(options), fn
+           :store -> nil
+           key -> key
+         end) do
+      nil -> validate_store(Map.get(options, :store, false))
+      key -> Helpers.error(@codec, "provider option #{inspect(key)} is not supported")
+    end
+  end
 
-  defp validate_known_options([key | _rest]) do
-    Helpers.error(@codec, "provider option #{inspect(key)} is not supported")
+  defp validate_store(value) when is_boolean(value), do: :ok
+
+  defp validate_store(_value),
+    do: Helpers.error(@codec, "provider option :store must be a boolean")
+
+  defp validate_output(:text), do: :ok
+
+  defp validate_output(other) do
+    Helpers.error(@codec, "output #{inspect(other)} is not supported by this protocol")
+  end
+
+  defp validate_params(params) do
+    case Map.keys(params) -- @param_keys do
+      [] -> validate_max_tokens(Map.get(params, :max_tokens))
+      [key | _rest] -> Helpers.error(@codec, "parameter #{inspect(key)} is not supported")
+    end
+  end
+
+  defp validate_max_tokens(nil), do: :ok
+  defp validate_max_tokens(tokens) when is_integer(tokens) and tokens > 0, do: :ok
+
+  defp validate_max_tokens(_tokens) do
+    Helpers.error(@codec, "max_tokens must be a positive integer")
+  end
+
+  defp validate_reasoning(nil), do: :ok
+
+  defp validate_reasoning(%Reasoning{} = reasoning) do
+    with :ok <- validate_effort(reasoning.effort),
+         :ok <- validate_summary(reasoning.summary),
+         :ok <- validate_reasoning_options(reasoning.provider_options) do
+      :ok
+    end
+  end
+
+  defp validate_reasoning(other) do
+    Helpers.error(@codec, "reasoning must be a LlmCall.Reasoning, got: #{inspect(other)}")
+  end
+
+  defp validate_effort(nil), do: :ok
+  defp validate_effort(effort) when effort in @efforts, do: :ok
+
+  defp validate_effort(effort) do
+    Helpers.error(
+      @codec,
+      "reasoning effort #{inspect(effort)} is not supported; this protocol takes " <>
+        Enum.map_join(@efforts, ", ", &inspect/1)
+    )
+  end
+
+  defp validate_summary(nil), do: :ok
+  defp validate_summary(:auto), do: :ok
+
+  defp validate_summary(summary) do
+    Helpers.error(@codec, "reasoning summary #{inspect(summary)} is not supported")
+  end
+
+  defp validate_reasoning_options(options) when map_size(options) == 0, do: :ok
+
+  defp validate_reasoning_options(_options) do
+    Helpers.error(@codec, "reasoning provider_options is not supported by this protocol")
+  end
+
+  defp validate_tool_spec(%ToolSpec{name: name}) when is_binary(name) and name != "", do: :ok
+
+  defp validate_tool_spec(%ToolSpec{name: name}) do
+    Helpers.error(@codec, "tool name must be a non-empty string, got: #{inspect(name)}")
+  end
+
+  defp validate_tool_choice(choice, tools),
+    do: Helpers.validate_tool_choice(choice, tools, @codec)
+
+  defp validate_parts(messages) do
+    Helpers.first_error(messages, fn
+      %Message{role: role, content: content} when role in [:user, :assistant] ->
+        if is_list(content) do
+          Helpers.first_error(content, &validate_part(&1, role))
+        else
+          Helpers.error(@codec, "message content must be a list")
+        end
+
+      %Message{role: role} ->
+        Helpers.error(@codec, "message role #{inspect(role)} is not supported")
+
+      other ->
+        Helpers.error(@codec, "messages must be LlmCall.Message structs, got: #{inspect(other)}")
+    end)
+  end
+
+  defp validate_part(%Content.Text{text: text}, _role) when is_binary(text), do: :ok
+
+  defp validate_part(%Content.Image{source: {:base64, data}}, _role) when is_binary(data), do: :ok
+
+  defp validate_part(%Content.Image{}, _role) do
+    Helpers.error(@codec, "image input must be inline base64")
+  end
+
+  defp validate_part(%Content.Thinking{text: text}, :assistant) when is_binary(text), do: :ok
+
+  defp validate_part(%ToolCall{} = call, :assistant), do: validate_call(call)
+
+  defp validate_part(%ToolResult{} = result, :user), do: validate_result(result)
+
+  defp validate_part(%Content.Raw{data: %{}}, _role), do: :ok
+
+  defp validate_part(%module{}, role) do
+    Helpers.error(@codec, "a #{inspect(role)} turn cannot carry #{inspect(module)}")
+  end
+
+  defp validate_part(other, role) do
+    Helpers.error(@codec, "a #{inspect(role)} turn cannot carry #{inspect(other)}")
+  end
+
+  defp validate_call(%ToolCall{name: name}) when is_binary(name) and name != "", do: :ok
+
+  defp validate_call(%ToolCall{name: name}) do
+    Helpers.error(@codec, "tool call name must be a non-empty string, got: #{inspect(name)}")
+  end
+
+  defp validate_result(%ToolResult{call_id: call_id, name: name})
+       when is_binary(call_id) and is_binary(name),
+       do: :ok
+
+  defp validate_result(%ToolResult{call_id: call_id, name: name}) do
+    Helpers.error(
+      @codec,
+      "a function result needs both call_id and name, got: #{inspect({call_id, name})}"
+    )
   end
 
   defp headers(%Request{stream: true}), do: @json_headers ++ @sse_headers
@@ -140,10 +290,116 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     {:ok,
      %{
        "model" => request.model,
-       "store" => false,
-       "stream" => request.stream
-     }}
+       "store" => Map.get(request.provider_options, :store, false),
+       "stream" => request.stream,
+       "generation_config" => generation_config(request),
+       "input" => encode_steps(request.messages)
+     }
+     |> Helpers.maybe_put("system_instruction", system_instruction(request.system))
+     |> Helpers.maybe_put("tools", encode_tools(request.tools))}
   end
+
+  defp system_instruction(nil), do: nil
+  defp system_instruction([]), do: nil
+  defp system_instruction(text) when is_binary(text), do: text
+
+  defp system_instruction(parts) when is_list(parts) do
+    Enum.map_join(parts, "\n", & &1.text)
+  end
+
+  defp encode_tools([]), do: nil
+
+  defp encode_tools(specs) do
+    Enum.map(specs, fn %ToolSpec{} = spec ->
+      %{
+        "type" => "function",
+        "name" => spec.name,
+        "description" => spec.description,
+        "parameters" => spec.parameters
+      }
+    end)
+  end
+
+  defp generation_config(%Request{} = request) do
+    %{"tool_choice" => tool_choice(request.tool_choice)}
+    |> Helpers.maybe_put("max_output_tokens", Map.get(request.params, :max_tokens))
+    |> Helpers.maybe_put("thinking_level", thinking_level(request.reasoning))
+    |> Helpers.maybe_put("thinking_summaries", thinking_summaries(request.reasoning))
+  end
+
+  defp thinking_level(%Reasoning{effort: effort}) when effort in @efforts,
+    do: Atom.to_string(effort)
+
+  defp thinking_level(_reasoning), do: nil
+
+  defp thinking_summaries(%Reasoning{summary: :auto}), do: "auto"
+  defp thinking_summaries(_reasoning), do: nil
+
+  defp tool_choice(:auto), do: "auto"
+  defp tool_choice(:none), do: "none"
+  defp tool_choice(:required), do: "any"
+  defp tool_choice({:tool, name}) when is_binary(name), do: name
+
+  defp encode_steps(messages) do
+    Enum.flat_map(messages, &encode_message/1)
+  end
+
+  defp encode_message(%Message{role: :user, content: content}) do
+    {results, parts} = Enum.split_with(content, &match?(%ToolResult{}, &1))
+
+    user_input =
+      case Enum.map(parts, &user_part/1) do
+        [] -> []
+        steps -> [%{"type" => "user_input", "content" => steps}]
+      end
+
+    Enum.map(results, &function_result_step/1) ++ user_input
+  end
+
+  defp encode_message(%Message{role: :assistant, content: content}) do
+    Enum.map(content, &assistant_step/1)
+  end
+
+  defp user_part(%Content.Text{text: text}), do: %{"type" => "text", "text" => text}
+
+  defp user_part(%Content.Image{source: {:base64, data}, media_type: media_type}) do
+    %{"type" => "image", "mime_type" => media_type, "data" => data}
+  end
+
+  defp user_part(%Content.Raw{data: data}), do: data
+
+  defp assistant_step(%Content.Thinking{} = thinking) do
+    %{"type" => "thought", "summary" => [%{"type" => "text", "text" => thinking.text}]}
+    |> Helpers.maybe_put("signature", thinking.signature)
+  end
+
+  defp assistant_step(%Content.Text{text: text}) do
+    %{"type" => "model_output", "content" => [%{"type" => "text", "text" => text}]}
+  end
+
+  defp assistant_step(%ToolCall{} = call) do
+    %{
+      "type" => "function_call",
+      "id" => call.id,
+      "name" => call.name,
+      "arguments" => call.arguments || %{}
+    }
+  end
+
+  defp assistant_step(%Content.Raw{data: data}), do: data
+
+  defp function_result_step(%ToolResult{} = result) do
+    %{
+      "type" => "function_result",
+      "call_id" => result.call_id,
+      "name" => result.name,
+      "result" => result_text(result.content),
+      "is_error" => result.is_error
+    }
+  end
+
+  defp result_text(text) when is_binary(text), do: text
+  defp result_text(parts) when is_list(parts), do: Enum.map_join(parts, "\n", & &1.text)
 
   @impl true
   @spec decode_response(LlmCall.wire_value(), Config.t()) ::
