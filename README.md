@@ -96,7 +96,9 @@ this returns an error naming the codecs it does declare. The media section below
 shows a provider that declares the image codec.
 
 Auth shapes: `:none`, `:bearer`, `:x_api_key`, `{:header, name}`, `{module, function}`,
-or `{:sigv4, opts}`. The key is always passed in; nothing reads the environment.
+`{:sigv4, opts}`, or `{:signer, module, opts}` for a proof minted from the encoded
+request — a DPoP proof, or AWS's signature. The key is always passed in; nothing reads
+the environment.
 
 `query:` adds URL parameters to every request, for vendors that key on one —
 MiniMax's `GroupId`, Azure OpenAI's `api-version`. A codec's own parameter still

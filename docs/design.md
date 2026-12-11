@@ -77,7 +77,9 @@ Providers do not agree on:
 - a model registry or pricing database
 - a tokenizer or context-window planner
 - a retry/rate-limit/circuit-breaker layer
-- an authentication manager
+- an authentication manager: it does not acquire, refresh, or scope credentials. A
+  signer is not one — signing is a property of the request, and `auth: {:signer,
+  module, opts}` is how a caller supplies it
 - a tool executor
 - an approval, timeout, or audit system
 - an agent loop, memory, prompt-template, or chain framework

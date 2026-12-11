@@ -174,6 +174,7 @@ defmodule LlmCall.Provider do
   ]
 
   @sigv4_auth_keys [:service, :region]
+  @signer_owned_keys [:query, :credentials]
 
   @doc """
   Builds a `%LlmCall.Client{}` from a provider module's declaration and options.
@@ -232,11 +233,24 @@ defmodule LlmCall.Provider do
     client
   end
 
+  defp signer({:signer, module, opts}, _client_opts) do
+    unless Code.ensure_loaded?(module) and function_exported?(module, :sign, 2) do
+      raise ArgumentError,
+            "auth: {:signer, module, opts} needs a module exporting sign/2, " <>
+              "got: #{inspect(module)}"
+    end
+
+    %{module: module, opts: opts}
+  end
+
   defp signer({:sigv4, opts}, client_opts) do
     region = Keyword.get(client_opts, :region) || Keyword.fetch!(opts, :region)
     validate_region!(region)
 
-    %{service: Keyword.fetch!(opts, :service), region: region}
+    %{
+      module: LlmCall.Auth.SigV4,
+      opts: [service: Keyword.fetch!(opts, :service), region: region]
+    }
   end
 
   defp signer(_auth, client_opts) do
@@ -258,21 +272,26 @@ defmodule LlmCall.Provider do
 
   defp credentials({:sigv4, _opts}, client_opts) do
     case Keyword.get(client_opts, :credentials) do
-      nil ->
-        raise ArgumentError, "credentials are required by :sigv4 auth"
+      nil -> raise ArgumentError, "credentials are required by :sigv4 auth"
+      credentials -> normalize_credentials(credentials)
+    end
+  end
 
-      function when is_function(function, 0) ->
-        function
-
-      %{} = map ->
-        validate_credentials!(map)
-
-      _other ->
-        raise ArgumentError, "credentials must be a map or a 0-arity function"
+  defp credentials({:signer, _module, _opts}, client_opts) do
+    case Keyword.get(client_opts, :credentials) do
+      nil -> nil
+      credentials -> normalize_credentials(credentials)
     end
   end
 
   defp credentials(_auth, _client_opts), do: nil
+
+  defp normalize_credentials(function) when is_function(function, 0), do: function
+  defp normalize_credentials(%{} = map), do: validate_credentials!(map)
+
+  defp normalize_credentials(_other) do
+    raise ArgumentError, "credentials must be a map or a 0-arity function"
+  end
 
   defp validate_credentials!(credentials) do
     Enum.each([:access_key_id, :secret_access_key], fn key ->
@@ -685,6 +704,7 @@ defmodule LlmCall.Provider do
   defp auth_headers(:x_api_key, key), do: [{"x-api-key", require_key(key)}]
   defp auth_headers({:header, name}, key), do: [{name, require_key(key)}]
   defp auth_headers({:sigv4, _opts}, _key), do: []
+  defp auth_headers({:signer, _module, _opts}, _key), do: []
 
   defp auth_headers({module, function}, key) when is_atom(module) and is_atom(function) do
     apply(module, function, [require_key(key)])
@@ -739,12 +759,34 @@ defmodule LlmCall.Provider do
 
   defp validate_auth!({:sigv4, opts}) when is_list(opts), do: validate_sigv4_auth!(opts)
 
+  defp validate_auth!({:signer, module, opts}) when is_atom(module) and is_list(opts),
+    do: validate_signer!(module, opts)
+
   defp validate_auth!({module, function}) when is_atom(module) and is_atom(function), do: :ok
 
   defp validate_auth!(auth) do
     raise ArgumentError,
           "provider option :auth must be :none, :bearer, :x_api_key, " <>
-            "{:header, name}, {:sigv4, opts}, or {module, function}, got: #{inspect(auth)}"
+            "{:header, name}, {:sigv4, opts}, {:signer, module, opts}, " <>
+            "or {module, function}, got: #{inspect(auth)}"
+  end
+
+  defp validate_signer!(_module, opts) do
+    unless Keyword.keyword?(opts) do
+      raise ArgumentError, "signer options must be a keyword list, got: #{inspect(opts)}"
+    end
+
+    case Enum.find(@signer_owned_keys, &Keyword.has_key?(opts, &1)) do
+      nil ->
+        :ok
+
+      key ->
+        raise ArgumentError,
+              "signer options may not set #{inspect(key)}; the transport provides " <>
+                inspect(@signer_owned_keys) <> " per request"
+    end
+
+    :ok
   end
 
   defp validate_sigv4_auth!(opts) do

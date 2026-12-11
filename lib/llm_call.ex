@@ -581,12 +581,26 @@ defmodule LlmCall do
   defp signed(%Client{signer: nil}, request, _query), do: {:ok, request}
 
   defp signed(%Client{signer: signer, credentials: credentials}, request, query) do
-    LlmCall.Auth.SigV4.sign(request,
-      service: signer.service,
-      region: signer.region,
-      credentials: resolve_credentials(credentials),
-      query: query
-    )
+    # The transport owns these two: the query travels separately from `url`, and the
+    # credentials are the caller's, resolved per request so a short-lived secret is
+    # fresh. `merge/2` puts them last, so a declaration that set either loses.
+    framework =
+      [query: query] ++
+        case resolve_credentials(credentials) do
+          nil -> []
+          resolved -> [credentials: resolved]
+        end
+
+    signer.module.sign(request, Keyword.merge(signer.opts, framework))
+  rescue
+    # A signer is caller-supplied code, so a bug in one fails the call instead of
+    # escaping as an exception, the same way a raising codec is reported.
+    error ->
+      {:error,
+       %Error{
+         kind: :validation,
+         message: "#{inspect(signer.module)}.sign/2 raised: #{Exception.message(error)}"
+       }}
   end
 
   defp resolve_credentials(function) when is_function(function, 0), do: function.()

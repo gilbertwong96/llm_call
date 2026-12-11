@@ -649,7 +649,7 @@ defmodule LlmCall.Dialect.OpenAIResponsesConnectionTest do
         credentials: %{access_key_id: "AKID", secret_access_key: "S"}
       )
 
-    assert {:error, :sigv4_websocket_unsupported} = Connection.start_link(client: client)
+    assert {:error, :signed_websocket_unsupported} = Connection.start_link(client: client)
   end
 
   test "client/1 exposes the client the connection was built from" do

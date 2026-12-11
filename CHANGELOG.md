@@ -20,6 +20,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `{:quota_exhausted, period}`, `:model_not_on_plan` and `:reauthentication_required`. An
   ordinary per-minute `429` keeps `reason: nil` and stays retryable, and the allowance's
   reset time stays where the client already puts it, in `retry_after_ms`.
+- `auth: {:signer, module, opts}` declares any module whose `sign/2` returns the request
+  to send, so auth that depends on the encoded request — a DPoP proof, an AWS signature —
+  has a seam instead of a hard-coded special case. The signer sees
+  `LlmCall.HTTP.Request` after the body is serialized, which is the only point a body
+  hash can be correct, and receives the declaration's options merged under the transport's
+  `query:` and the client's `credentials:`. `{:sigv4, opts}` keeps working and is now this
+  seam's first instance.
+- `LlmCall.Auth.Signer` is the behaviour behind that shape. `LlmCall.Auth.SigV4`
+  declares it and changes nothing else.
 
 ### Changed
 
@@ -28,6 +37,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   leaves it `nil`, and `status` stays client-only. `LlmCall.Conformance.assert_error/2`
   now allows that shape, so an out-of-tree adapter that sets a reason for any other kind
   is still rejected.
+- A signer that raises fails the call with a `:validation` error naming the module,
+  instead of letting the exception escape. A signer is caller-supplied code, and this is
+  how a raising codec is already reported.
+- `LlmCall.Dialect.OpenAI.Responses.Connection` refuses a signed client with
+  `{:error, :signed_websocket_unsupported}`; the atom was `:sigv4_websocket_unsupported`,
+  which named one signer for what is now any of them.
 
 ## 0.10.0 - 2026-12-09
 

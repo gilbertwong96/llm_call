@@ -52,8 +52,8 @@ defmodule LlmCall.SigV4ProviderTest do
   test "a SigV4 client needs credentials, not an api_key" do
     assert_raise ArgumentError, ~r/credentials/, fn -> TestSigV4Provider.client([]) end
 
-    assert TestSigV4Provider.client(credentials: @credentials).signer ==
-             %{service: "bedrock", region: "us-east-1"}
+    assert %{module: LlmCall.Auth.SigV4, opts: [service: "bedrock", region: "us-east-1"]} =
+             TestSigV4Provider.client(credentials: @credentials).signer
   end
 
   test "complete/3 signs the request it sends" do

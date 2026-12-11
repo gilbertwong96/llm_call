@@ -79,8 +79,8 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection do
   `client:` is required and must declare `LlmCall.Dialect.OpenAI.Responses` in its
   `codecs`, because every lane is encoded with that codec: a client that does not is
   `{:error, :responses_codec_required}`, refused before the handshake rather than after
-  it. A `{:sigv4, _}` client is `{:error, :sigv4_websocket_unsupported}`, since the
-  handshake cannot be signed.
+  it. A client that carries a signer is `{:error, :signed_websocket_unsupported}`, since
+  the handshake cannot be signed.
 
   `headers:` belongs here and not on a call: this is where the handshake happens, and
   `LlmCall.stream/3` refuses `headers:` for that reason. The process is the caller's to
@@ -218,7 +218,7 @@ defmodule LlmCall.Dialect.OpenAI.Responses.Connection do
   end
 
   defp validate_client(%Client{signer: signer}) when not is_nil(signer),
-    do: {:error, :sigv4_websocket_unsupported}
+    do: {:error, :signed_websocket_unsupported}
 
   defp validate_client(%Client{}), do: :ok
   defp validate_client(_client), do: {:error, :client_required}

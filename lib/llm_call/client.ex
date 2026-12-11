@@ -37,15 +37,15 @@ defmodule LlmCall.Client do
           http_opts: keyword(),
           timeout: timeout(),
           config: Config.t(),
-          signer: nil | %{service: String.t(), region: String.t()},
+          signer: nil | %{module: module(), opts: keyword()},
           credentials: nil | map() | (-> map())
         }
 
   # `headers` holds the resolved credential: `provider.ex` turns `api_key:` into
   # `{"authorization", "Bearer …"}` before the struct is built. `query` can hold one
-  # too, because a base_url query is folded into it, and `credentials` is the SigV4
-  # secret in whatever form the caller gave it. `inspect` is how a value reaches a log
-  # or a bug report, so all three are left out of it.
+  # too, because a base_url query is folded into it, and `credentials` is the secret
+  # material a signer may read, in whatever form the caller gave it. `inspect` is how a
+  # value reaches a log or a bug report, so all three are left out of it.
   @derive {Inspect, except: [:headers, :query, :credentials]}
 
   defstruct [
