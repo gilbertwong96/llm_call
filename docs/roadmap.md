@@ -296,7 +296,7 @@ A second Google protocol. The plan models — `gemini-4-hydrogen`, `gemini-4-neo
 answer on `POST /v1beta/interactions:createPerUserQuota`, which takes one flat list of
 conversation *steps* rather than role-tagged messages, and streams steps rather than
 candidates. `LlmCall.Dialect.Gemini.Interactions` encodes and decodes that shape, and
-passes the same conformance suite as the four protocols beside it.
+passes the same conformance suite as the five protocols beside it.
 
 Two things only this protocol needs. A `function_call` must follow a `thought` carrying
 the model's signature, so the codec refuses a hand-built call with no signed thought
