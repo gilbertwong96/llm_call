@@ -577,6 +577,254 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp period(_quota_id), do: nil
 
+  @impl true
+  @spec stream_framing() :: module()
+  def stream_framing, do: LlmCall.SSE
+
+  @impl true
+  @spec init_stream(Request.t(), Config.t()) :: {:ok, StreamState.t()} | {:error, Error.t()}
+  def init_stream(%Request{} = request, %Config{} = config) do
+    with :ok <- validate_request(request, config) do
+      {:ok, StreamState.new(__MODULE__, initial_state())}
+    end
+  end
+
+  defp initial_state do
+    %{
+      steps: %{},
+      usage: nil,
+      stop_reason: nil,
+      interaction_id: nil,
+      finished?: false,
+      stopped?: false
+    }
+  end
+
+  @impl true
+  @spec decode_stream_event(LlmCall.wire_value(), Config.t(), StreamState.t()) ::
+          {:ok, [LlmCall.StreamEvent.t()], StreamState.t()}
+          | {:done, StreamState.t()}
+          | {:error, Error.t()}
+  def decode_stream_event("[DONE]", %Config{}, %StreamState{} = state) do
+    data = StreamState.data(state)
+    {:done, StreamState.new(__MODULE__, %{data | finished?: true})}
+  end
+
+  def decode_stream_event(
+        %{"type" => "step.start"} = term,
+        %Config{} = config,
+        %StreamState{} = state
+      ) do
+    data = StreamState.data(state)
+    index = Helpers.index(term["index"])
+    step = map_or_empty(term["step"])
+    type = optional_text(step["type"])
+    data = %{data | steps: Map.put(data.steps, index, type)}
+
+    {event_type, delta} =
+      case type do
+        "function_call" ->
+          {:tool_call_start,
+           %StreamDelta.ToolCall{
+             index: index,
+             id: Helpers.id(step["id"] || step["call_id"]),
+             name: Helpers.id(step["name"])
+           }}
+
+        _other ->
+          {:content_start, nil}
+      end
+
+    {:ok, [Helpers.event(event_type, index, delta, term, config)],
+     StreamState.new(__MODULE__, data)}
+  end
+
+  def decode_stream_event(
+        %{"type" => "step.delta"} = term,
+        %Config{} = config,
+        %StreamState{} = state
+      ) do
+    data = StreamState.data(state)
+    index = Helpers.index(term["index"])
+    delta = map_or_empty(term["delta"])
+
+    {:ok, [delta_event(delta, index, term, config)], StreamState.new(__MODULE__, data)}
+  end
+
+  def decode_stream_event(
+        %{"type" => "step.stop"} = term,
+        %Config{} = config,
+        %StreamState{} = state
+      ) do
+    data = StreamState.data(state)
+    index = Helpers.index(term["index"])
+    step = map_or_empty(term["step"] || term["function_call"])
+    closing = Map.get(data.steps, index)
+    data = %{data | steps: Map.delete(data.steps, index)}
+
+    case closing do
+      "function_call" ->
+        events =
+          closing_delta(step, index, term, config) ++
+            [Helpers.event(:tool_call_stop, index, nil, term, config)]
+
+        {:ok, events, StreamState.new(__MODULE__, data)}
+
+      _other ->
+        {:ok, [Helpers.event(:content_stop, index, nil, term, config)],
+         StreamState.new(__MODULE__, data)}
+    end
+  end
+
+  def decode_stream_event(
+        %{"type" => "interaction.completed"} = term,
+        %Config{} = config,
+        %StreamState{} = state
+      ) do
+    data = StreamState.data(state)
+    interaction = map_or_empty(term["interaction"])
+    usage = decode_usage(interaction["usage"])
+    stop_reason = stop_reason(interaction)
+
+    data = %{
+      data
+      | usage: usage,
+        stop_reason: stop_reason,
+        interaction_id: Helpers.id(interaction["id"]),
+        stopped?: true
+    }
+
+    events = [
+      Helpers.event(
+        :message_delta,
+        nil,
+        %StreamDelta.MessageDelta{stop_reason: stop_reason, usage: usage},
+        term,
+        config
+      ),
+      Helpers.event(:message_stop, nil, nil, term, config)
+    ]
+
+    {:ok, events, StreamState.new(__MODULE__, data)}
+  end
+
+  def decode_stream_event(%{"type" => "error"} = term, %Config{} = config, %StreamState{}) do
+    {:error, decode_error(%{"error" => term["error"] || %{}}, config)}
+  end
+
+  def decode_stream_event(_term, _config, %StreamState{} = state), do: {:ok, [], state}
+
+  @impl true
+  @spec finish_stream(StreamState.t(), Config.t()) ::
+          {:ok, [LlmCall.StreamEvent.t()], StreamState.t()} | {:error, Error.t()}
+  def finish_stream(%StreamState{} = state, %Config{} = config) do
+    data = StreamState.data(state)
+
+    cond do
+      not data.finished? ->
+        {:error, invalid_response("stream ended without [DONE]")}
+
+      not data.stopped? ->
+        {:ok, [Helpers.event(:message_stop, nil, nil, nil, config)],
+         StreamState.new(__MODULE__, %{data | stopped?: true})}
+
+      true ->
+        {:ok, [], state}
+    end
+  end
+
+  defp delta_event(%{"type" => "text"} = delta, index, term, config) do
+    text = optional_text(delta["text"]) || ""
+    Helpers.event(:text_delta, index, %StreamDelta.Text{text: text}, term, config)
+  end
+
+  defp delta_event(%{"type" => "thought_summary"} = delta, index, term, config) do
+    text = optional_text(delta["text"]) || ""
+    Helpers.event(:thinking_delta, index, %StreamDelta.Thinking{text: text}, term, config)
+  end
+
+  defp delta_event(%{"type" => "thought_signature"} = delta, index, term, config) do
+    signature = Helpers.id(delta["signature"])
+
+    Helpers.event(
+      :thinking_delta,
+      index,
+      %StreamDelta.Thinking{text: "", signature: signature},
+      term,
+      config
+    )
+  end
+
+  defp delta_event(%{"type" => "arguments_delta"} = delta, index, term, config) do
+    call = %StreamDelta.ToolCall{
+      index: index,
+      id: Helpers.id(delta["id"]),
+      name: Helpers.id(delta["name"]),
+      arguments: optional_text(delta["text"] || delta["arguments"])
+    }
+
+    Helpers.event(:tool_call_delta, index, call, term, config)
+  end
+
+  defp delta_event(delta, index, term, config) do
+    Helpers.event(:message_delta, index, %StreamDelta.Raw{data: delta}, term, config)
+  end
+
+  defp closing_delta(step, index, term, config) do
+    if step["id"] || step["call_id"] || step["name"] do
+      call = %StreamDelta.ToolCall{
+        index: index,
+        id: Helpers.id(step["id"] || step["call_id"]),
+        name: Helpers.id(step["name"]),
+        arguments: optional_text(step["arguments"])
+      }
+
+      [Helpers.event(:tool_call_delta, index, call, term, config)]
+    else
+      []
+    end
+  end
+
+  defp decode_usage(%{} = wire) do
+    usage = %Usage{
+      input_tokens: Helpers.token(wire["total_input_tokens"]),
+      output_tokens: Helpers.token(wire["total_output_tokens"]),
+      total_tokens: Helpers.token(wire["total_tokens"]),
+      cache_read_tokens: Helpers.token(wire["total_cached_tokens"]),
+      reasoning_tokens: Helpers.token(wire["total_thought_tokens"])
+    }
+
+    if usage == %Usage{}, do: nil, else: usage
+  end
+
+  defp decode_usage(_usage), do: nil
+
+  defp stop_reason(%{"status" => "completed"}), do: :end_turn
+  defp stop_reason(%{"status" => "requires_action"}), do: :tool_calls
+
+  defp stop_reason(%{"status" => "incomplete"} = interaction) do
+    if token_reason?(interaction), do: :max_tokens
+  end
+
+  defp stop_reason(_interaction), do: nil
+
+  defp token_reason?(interaction) do
+    case get_in(interaction, ["incomplete_details", "reason"]) do
+      reason when is_binary(reason) -> String.match?(reason, ~r/token|length/i)
+      _reason -> false
+    end
+  end
+
+  defp map_or_empty(%{} = value), do: value
+  defp map_or_empty(_value), do: %{}
+
+  defp optional_text(value) when is_binary(value), do: value
+  defp optional_text(_value), do: nil
+
+  defp invalid_response(message) do
+    %Error{kind: :invalid_response, message: "#{@codec}: " <> message}
+  end
+
   defp violations(error) do
     case error["details"] do
       details when is_list(details) ->

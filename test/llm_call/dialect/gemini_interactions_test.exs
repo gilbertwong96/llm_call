@@ -31,6 +31,21 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
 
   defp decode_error(payload), do: Interactions.decode_error(payload, %Config{})
 
+  defp run_stream(chunks) do
+    assert {:ok, state} =
+             Interactions.init_stream(struct(text_request(), stream: true), %Config{})
+
+    Enum.reduce(chunks, {state, []}, fn
+      "[DONE]", {state, acc} ->
+        assert {:done, state} = Interactions.decode_stream_event("[DONE]", %Config{}, state)
+        {state, acc}
+
+      chunk, {state, acc} ->
+        assert {:ok, events, state} = Interactions.decode_stream_event(chunk, %Config{}, state)
+        {state, acc ++ events}
+    end)
+  end
+
   test "info names the protocol and the wire version" do
     assert %Codec.Info{
              name: :gemini_interactions,
@@ -366,5 +381,192 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   test "a body that is not an error envelope does not raise" do
     assert %Error{kind: :invalid_response, reason: nil} =
              decode_error("<html>502 Bad Gateway</html>")
+  end
+
+  test "step.start opens content, step.delta carries text, step.stop closes it" do
+    {_state, events} =
+      run_stream([
+        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "model_output"}},
+        %{"type" => "step.delta", "index" => 0, "delta" => %{"type" => "text", "text" => "Hi"}},
+        %{"type" => "step.stop", "index" => 0},
+        "[DONE]"
+      ])
+
+    assert [
+             %LlmCall.StreamEvent{type: :content_start, index: 0},
+             %LlmCall.StreamEvent{type: :text_delta, delta: %{text: "Hi"}},
+             %LlmCall.StreamEvent{type: :content_stop, index: 0}
+           ] = events
+  end
+
+  test "a thought summary and its signature both arrive as thinking deltas" do
+    {_state, events} =
+      run_stream([
+        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "thought"}},
+        %{
+          "type" => "step.delta",
+          "index" => 0,
+          "delta" => %{"type" => "thought_summary", "text" => "hm"}
+        },
+        %{
+          "type" => "step.delta",
+          "index" => 0,
+          "delta" => %{"type" => "thought_signature", "signature" => "sig"}
+        },
+        "[DONE]"
+      ])
+
+    thinking =
+      for %LlmCall.StreamEvent{type: :thinking_delta, delta: delta} <- events, do: delta
+
+    assert [%{text: "hm", signature: nil}, %{text: "", signature: "sig"}] = thinking
+  end
+
+  test "a function call opens a tool call and its argument deltas accumulate" do
+    {_state, events} =
+      run_stream([
+        %{
+          "type" => "step.start",
+          "index" => 0,
+          "step" => %{"type" => "function_call", "id" => "call_1", "name" => "read"}
+        },
+        %{
+          "type" => "step.delta",
+          "index" => 0,
+          "delta" => %{"type" => "arguments_delta", "text" => ~s({"path":)}
+        },
+        %{"type" => "step.stop", "index" => 0},
+        "[DONE]"
+      ])
+
+    assert [
+             %LlmCall.StreamEvent{type: :tool_call_start, delta: %{id: "call_1", name: "read"}},
+             %LlmCall.StreamEvent{type: :tool_call_delta, delta: %{arguments: ~s({"path":)}},
+             %LlmCall.StreamEvent{type: :tool_call_stop}
+           ] = events
+  end
+
+  test "a step that names itself only when it stops is not lost" do
+    {_state, events} =
+      run_stream([
+        %{"type" => "step.start", "index" => 0, "step" => %{"type" => "function_call"}},
+        %{
+          "type" => "step.stop",
+          "index" => 0,
+          "step" => %{"type" => "function_call", "id" => "call_2", "name" => "write"}
+        },
+        "[DONE]"
+      ])
+
+    assert [
+             %LlmCall.StreamEvent{type: :tool_call_start, delta: %{id: nil, name: nil}},
+             %LlmCall.StreamEvent{type: :tool_call_delta, delta: %{id: "call_2", name: "write"}},
+             %LlmCall.StreamEvent{type: :tool_call_stop}
+           ] = events
+  end
+
+  test "interaction.completed carries the stop reason and the usage once" do
+    {_state, events} =
+      run_stream([
+        %{
+          "type" => "interaction.completed",
+          "interaction" => %{
+            "id" => "intq_1",
+            "status" => "completed",
+            "usage" => %{
+              "total_input_tokens" => 10,
+              "total_cached_tokens" => 4,
+              "total_output_tokens" => 20,
+              "total_thought_tokens" => 7,
+              "total_tokens" => 30
+            }
+          }
+        },
+        "[DONE]"
+      ])
+
+    assert [
+             %LlmCall.StreamEvent{
+               type: :message_delta,
+               delta: %{
+                 stop_reason: :end_turn,
+                 usage: %{
+                   input_tokens: 10,
+                   output_tokens: 20,
+                   cache_read_tokens: 4,
+                   reasoning_tokens: 7,
+                   total_tokens: 30
+                 }
+               }
+             },
+             %LlmCall.StreamEvent{type: :message_stop}
+           ] = events
+  end
+
+  test "requires_action stops with tool calls and incomplete without a cause says nothing" do
+    assert {_state, [%{delta: %{stop_reason: :tool_calls}}, %{type: :message_stop}]} =
+             run_stream([
+               %{
+                 "type" => "interaction.completed",
+                 "interaction" => %{"status" => "requires_action"}
+               }
+             ])
+
+    assert {_state, [%{delta: %{stop_reason: nil}}, %{type: :message_stop}]} =
+             run_stream([
+               %{
+                 "type" => "interaction.completed",
+                 "interaction" => %{"status" => "incomplete"}
+               }
+             ])
+  end
+
+  test "an incomplete interaction that names a token cause stops at max_tokens" do
+    assert {_state, [%{delta: %{stop_reason: :max_tokens}}, %{type: :message_stop}]} =
+             run_stream([
+               %{
+                 "type" => "interaction.completed",
+                 "interaction" => %{
+                   "status" => "incomplete",
+                   "incomplete_details" => %{"reason" => "max_output_tokens"}
+                 }
+               }
+             ])
+  end
+
+  test "a stream that ends without [DONE] is an invalid response" do
+    {state, _events} = run_stream([%{"type" => "step.stop", "index" => 0}])
+
+    assert {:error, %Error{kind: :invalid_response}} =
+             Interactions.finish_stream(state, %Config{})
+  end
+
+  test "a terminator without an interaction still closes the message" do
+    {state, events} = run_stream(["[DONE]"])
+
+    assert events == []
+
+    assert {:ok, [%LlmCall.StreamEvent{type: :message_stop}], _state} =
+             Interactions.finish_stream(state, %Config{})
+  end
+
+  test "a delta the codec does not model arrives as raw, never as silence" do
+    {_state, events} =
+      run_stream([
+        %{"type" => "step.delta", "index" => 0, "delta" => %{"type" => "citation"}},
+        "[DONE]"
+      ])
+
+    assert [%LlmCall.StreamEvent{type: :message_delta, delta: %LlmCall.StreamDelta.Raw{}}] =
+             events
+  end
+
+  test "an error event becomes a typed error" do
+    assert {:error, %Error{kind: :provider}} =
+             Interactions.decode_stream_event(
+               %{"type" => "error", "error" => %{"message" => "boom", "code" => 500}},
+               %Config{},
+               elem(Interactions.init_stream(struct(text_request(), stream: true), %Config{}), 1)
+             )
   end
 end
