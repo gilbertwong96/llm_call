@@ -43,6 +43,8 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   @efforts [:low, :medium, :high, :xhigh]
   @param_keys [:max_tokens]
+  @signature_options [:require, :skip]
+  @signature_sentinel "skip_thought_signature_validator"
 
   @retryable_codes ~w(RESOURCE_EXHAUSTED UNAVAILABLE INTERNAL DEADLINE_EXCEEDED)
 
@@ -106,6 +108,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   def validate_request(%Request{} = request, %Config{} = config) do
     with :ok <- validate_messages(request.messages),
          :ok <- validate_parts(request.messages),
+         :ok <- validate_signatures(request),
          :ok <- Helpers.validate_modalities(request.modalities, [:text, :image], @codec),
          :ok <- validate_output(request.output),
          :ok <- validate_params(request.params),
@@ -145,12 +148,27 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp validate_known_options(options) do
     case Enum.find_value(Map.keys(options), fn
-           :store -> nil
+           key when key in [:store, :thought_signature] -> nil
            key -> key
          end) do
-      nil -> validate_store(Map.get(options, :store, false))
-      key -> Helpers.error(@codec, "provider option #{inspect(key)} is not supported")
+      nil ->
+        with :ok <- validate_store(Map.get(options, :store, false)),
+             :ok <- validate_thought_signature(Map.get(options, :thought_signature, :require)) do
+          :ok
+        end
+
+      key ->
+        Helpers.error(@codec, "provider option #{inspect(key)} is not supported")
     end
+  end
+
+  defp validate_thought_signature(policy) when policy in @signature_options, do: :ok
+
+  defp validate_thought_signature(policy) do
+    Helpers.error(
+      @codec,
+      "provider option :thought_signature must be :require or :skip, got: #{inspect(policy)}"
+    )
   end
 
   defp validate_store(value) when is_boolean(value), do: :ok
@@ -283,6 +301,51 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     )
   end
 
+  defp validate_signatures(%Request{provider_options: options, messages: messages}) do
+    if Map.get(options, :thought_signature, :require) == :skip do
+      :ok
+    else
+      first_unsigned_call(messages)
+    end
+  end
+
+  defp first_unsigned_call(messages) do
+    messages
+    |> Enum.reduce_while({:ok, false}, fn
+      %Message{role: :assistant, content: content}, {:ok, _seen} ->
+        case Enum.reduce_while(content, {:ok, false}, &signature_step/2) do
+          {:ok, seen} -> {:cont, {:ok, seen}}
+          {:error, %Error{}} = error -> {:halt, error}
+        end
+
+      _message, {:ok, _seen} ->
+        {:cont, {:ok, false}}
+    end)
+    |> case do
+      {:ok, _seen} -> :ok
+      {:error, %Error{}} = error -> error
+    end
+  end
+
+  defp signature_step(%Content.Thinking{signature: signature}, {:ok, _seen}) do
+    {:cont, {:ok, signed_thought?(signature)}}
+  end
+
+  defp signature_step(%ToolCall{}, {:ok, true}), do: {:cont, {:ok, true}}
+
+  defp signature_step(%ToolCall{}, {:ok, false}) do
+    {:halt,
+     Helpers.error(
+       @codec,
+       "a function_call needs a preceding thought with a signature; replay the decoded " <>
+         "Content.Thinking, or set provider_options: %{thought_signature: :skip}"
+     )}
+  end
+
+  defp signature_step(_part, {:ok, seen}), do: {:cont, {:ok, seen}}
+
+  defp signed_thought?(signature), do: is_binary(signature) and signature != ""
+
   defp headers(%Request{stream: true}), do: @json_headers ++ @sse_headers
   defp headers(%Request{}), do: @json_headers
 
@@ -293,7 +356,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
        "store" => Map.get(request.provider_options, :store, false),
        "stream" => request.stream,
        "generation_config" => generation_config(request),
-       "input" => encode_steps(request.messages)
+       "input" => encode_steps(request.messages, signature_policy(request))
      }
      |> Helpers.maybe_put("system_instruction", system_instruction(request.system))
      |> Helpers.maybe_put("tools", encode_tools(request.tools))}
@@ -340,11 +403,15 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   defp tool_choice(:required), do: "any"
   defp tool_choice({:tool, name}) when is_binary(name), do: name
 
-  defp encode_steps(messages) do
-    Enum.flat_map(messages, &encode_message/1)
+  defp signature_policy(%Request{provider_options: options}) do
+    Map.get(options, :thought_signature, :require)
   end
 
-  defp encode_message(%Message{role: :user, content: content}) do
+  defp encode_steps(messages, policy) do
+    Enum.flat_map(messages, &encode_message(&1, policy))
+  end
+
+  defp encode_message(%Message{role: :user, content: content}, _policy) do
     {results, parts} = Enum.split_with(content, &match?(%ToolResult{}, &1))
 
     user_input =
@@ -356,8 +423,14 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     Enum.map(results, &function_result_step/1) ++ user_input
   end
 
-  defp encode_message(%Message{role: :assistant, content: content}) do
-    Enum.map(content, &assistant_step/1)
+  defp encode_message(%Message{role: :assistant, content: content}, policy) do
+    {steps, _signed?} =
+      Enum.reduce(content, {[], false}, fn part, {steps, signed?} ->
+        {part_steps, signed?} = assistant_step(part, signed?, policy)
+        {steps ++ part_steps, signed?}
+      end)
+
+    steps
   end
 
   defp user_part(%Content.Text{text: text}), do: %{"type" => "text", "text" => text}
@@ -368,16 +441,41 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp user_part(%Content.Raw{data: data}), do: data
 
-  defp assistant_step(%Content.Thinking{} = thinking) do
-    %{"type" => "thought", "summary" => [%{"type" => "text", "text" => thinking.text}]}
-    |> Helpers.maybe_put("signature", thinking.signature)
+  defp assistant_step(%Content.Thinking{} = thinking, _signed?, _policy) do
+    step =
+      %{"type" => "thought", "summary" => [%{"type" => "text", "text" => thinking.text}]}
+      |> Helpers.maybe_put("signature", thinking.signature)
+
+    {[step], signed_thought?(thinking.signature)}
   end
 
-  defp assistant_step(%Content.Text{text: text}) do
+  defp assistant_step(%Content.Text{text: text}, signed?, _policy) do
+    {[model_output_step(text)], signed?}
+  end
+
+  defp assistant_step(%ToolCall{} = call, true, _policy) do
+    {[function_call_step(call)], true}
+  end
+
+  defp assistant_step(%ToolCall{} = call, false, :skip) do
+    {[sentinel_thought(), function_call_step(call)], true}
+  end
+
+  defp assistant_step(%ToolCall{} = call, false, :require) do
+    {[function_call_step(call)], false}
+  end
+
+  defp assistant_step(%Content.Raw{data: data}, signed?, _policy), do: {[data], signed?}
+
+  defp sentinel_thought do
+    %{"type" => "thought", "signature" => @signature_sentinel, "summary" => []}
+  end
+
+  defp model_output_step(text) do
     %{"type" => "model_output", "content" => [%{"type" => "text", "text" => text}]}
   end
 
-  defp assistant_step(%ToolCall{} = call) do
+  defp function_call_step(%ToolCall{} = call) do
     %{
       "type" => "function_call",
       "id" => call.id,
@@ -385,8 +483,6 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
       "arguments" => call.arguments || %{}
     }
   end
-
-  defp assistant_step(%Content.Raw{data: data}), do: data
 
   defp function_result_step(%ToolResult{} = result) do
     %{

@@ -202,4 +202,74 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
                %Config{}
              )
   end
+
+  test "a function_call without a signed thought is refused and names the option" do
+    call = %ToolCall{id: "call_1", name: "read", arguments: %{}}
+    message = %Message{role: :assistant, content: [call]}
+
+    assert {:error, %Error{kind: :validation, message: message_text}} =
+             Interactions.validate_request(struct(text_request(), messages: [message]), %Config{})
+
+    assert message_text =~ "thought_signature: :skip"
+  end
+
+  test "thought_signature: :skip writes the validator sentinel" do
+    call = %ToolCall{id: "call_1", name: "read", arguments: %{}}
+
+    request =
+      struct(text_request(),
+        messages: [%Message{role: :assistant, content: [call]}],
+        provider_options: %{thought_signature: :skip}
+      )
+
+    assert [sentinel, call_step] = encode(request).body["input"]
+
+    assert %{"type" => "thought", "signature" => "skip_thought_signature_validator"} = sentinel
+    assert %{"type" => "function_call"} = call_step
+  end
+
+  test "a replayed signed thought keeps its own signature even when :skip is allowed" do
+    thinking = %Content.Thinking{text: "why", signature: "real-signature"}
+    call = %ToolCall{id: "call_1", name: "read", arguments: %{}}
+
+    message = %Message{role: :assistant, content: [thinking, call]}
+
+    signed =
+      encode(
+        struct(text_request(),
+          messages: [message],
+          provider_options: %{thought_signature: :skip}
+        )
+      ).body["input"]
+
+    assert [%{"signature" => "real-signature"}, _call] = signed
+  end
+
+  test "an empty signature does not satisfy the requirement" do
+    thinking = %Content.Thinking{text: "why", signature: ""}
+    call = %ToolCall{id: "call_1", name: "read", arguments: %{}}
+
+    message = %Message{role: :assistant, content: [thinking, call]}
+
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(struct(text_request(), messages: [message]), %Config{})
+  end
+
+  test "a function_result without a name is refused" do
+    result = %ToolResult{call_id: "call_1", content: "ok"}
+
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(
+               struct(text_request(), messages: [%Message{role: :user, content: [result]}]),
+               %Config{}
+             )
+  end
+
+  test "an unknown thought_signature value is refused" do
+    assert {:error, %Error{kind: :validation}} =
+             Interactions.validate_request(
+               struct(text_request(), provider_options: %{thought_signature: :maybe}),
+               %Config{}
+             )
+  end
 end
