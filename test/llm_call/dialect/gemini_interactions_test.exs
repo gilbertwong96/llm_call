@@ -160,19 +160,23 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     )
   end
 
-  test "a function_result carries call_id, name, result and is_error" do
+  test "a function_result carries call_id, name and result" do
     result = %ToolResult{call_id: "call_1", name: "read", content: "ok", is_error: false}
 
     assert %{"type" => "function_result"} =
              step =
              List.last(encode(tool_loop(result)).body["input"])
 
-    assert %{
-             "call_id" => "call_1",
-             "name" => "read",
-             "result" => "ok",
-             "is_error" => false
-           } = step
+    assert %{"call_id" => "call_1", "name" => "read", "result" => "ok"} = step
+
+    # `is_error: false` is the default; pi sends the flag only when it is set.
+    refute Map.has_key?(step, "is_error")
+  end
+
+  test "a function_result that failed carries is_error" do
+    result = %ToolResult{call_id: "call_1", name: "read", content: "boom", is_error: true}
+
+    assert %{"is_error" => true} = List.last(encode(tool_loop(result)).body["input"])
   end
 
   test "the body always writes store false, because the codec is stateless" do
@@ -216,10 +220,18 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
 
       assert %{
                "max_output_tokens" => 65_536,
-               "thinking_level" => ^wire,
-               "tool_choice" => "auto"
+               "thinking_level" => ^wire
              } = encode(request).body["generation_config"]
     end
+  end
+
+  test "a tool choice is sent only when there are tools to choose from" do
+    assert %{"tool_choice" => "auto"} =
+             encode(struct(text_request(), tools: [%LlmCall.ToolSpec{name: "f"}])).body[
+               "generation_config"
+             ]
+
+    refute Map.has_key?(encode(text_request()).body["generation_config"] || %{}, "tool_choice")
   end
 
   test "a summary request becomes thinking_summaries" do
@@ -229,7 +241,11 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
   end
 
   test "no reasoning leaves thinking_level out rather than guessing one" do
-    refute Map.has_key?(encode(text_request()).body["generation_config"], "thinking_level")
+    refute Map.has_key?(encode(text_request()).body["generation_config"] || %{}, "thinking_level")
+  end
+
+  test "a request with nothing to configure omits generation_config" do
+    refute Map.has_key?(encode(text_request()).body, "generation_config")
   end
 
   test "a thinking level outside the endpoint's union is refused" do
@@ -456,18 +472,53 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     end
   end
 
-  test "a zero limit means the model is not on this plan" do
+  test "a zero quotaValue means the model is not on this plan" do
+    for value <- [0, "0"] do
+      payload = %{
+        "error" => %{
+          "code" => 429,
+          "message" => "quota",
+          "details" => [
+            %{
+              "@type" => "type.googleapis.com/google.rpc.QuotaFailure",
+              "violations" => [%{"quotaId" => "PerMonth", "quotaValue" => value}]
+            }
+          ]
+        }
+      }
+
+      assert %Error{reason: :model_not_on_plan, retryable?: false} = decode_error(payload)
+    end
+  end
+
+  test "a tier-upgrade text with no retry hint means the model is not on this plan" do
+    payload = %{"error" => %{"code" => 429, "message" => "Please upgrade your tier"}}
+
+    assert %Error{reason: :model_not_on_plan} = decode_error(payload)
+  end
+
+  test "a tier-upgrade text that asks for a retry is an allowance, not a missing plan" do
     payload = %{
       "error" => %{
         "code" => 429,
-        "message" => "Please upgrade your tier",
-        "details" => [
-          %{"violations" => [%{"quotaId" => "PerMonth", "quota" => %{"limit" => 0}}]}
-        ]
+        "message" => "Please upgrade your tier. Please retry in 30s",
+        "details" => [%{"violations" => [%{"quotaId" => "PerMonth"}]}]
       }
     }
 
-    assert %Error{reason: :model_not_on_plan, retryable?: false} = decode_error(payload)
+    assert %Error{reason: {:quota_exhausted, :monthly}} = decode_error(payload)
+  end
+
+  test "a zero limit named in the message means the model is not on this plan" do
+    payload = %{
+      "error" => %{
+        "code" => 429,
+        "message" =>
+          "rate limit exceeded for model gemini-4-hydrogen (limit: 0 requests per month)"
+      }
+    }
+
+    assert %Error{reason: :model_not_on_plan} = decode_error(payload)
   end
 
   test "a model that is not served per user quota is not on the plan" do
@@ -476,6 +527,14 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
         "code" => 400,
         "message" => "This model is not supported for per-user quota"
       }
+    }
+
+    assert %Error{reason: :model_not_on_plan} = decode_error(payload)
+  end
+
+  test "a model the request does not support is not on the plan either" do
+    payload = %{
+      "error" => %{"code" => 400, "message" => "gemini-4-neon isn't supported for this request"}
     }
 
     assert %Error{reason: :model_not_on_plan} = decode_error(payload)
@@ -493,9 +552,57 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     assert %Error{reason: :reauthentication_required, retryable?: false} = decode_error(payload)
   end
 
+  test "ErrorInfo names the insufficient scope when the message does not" do
+    payload = %{
+      "error" => %{
+        "code" => 403,
+        "message" => "Permission denied",
+        "details" => [
+          %{
+            "@type" => "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason" => "ACCESS_TOKEN_SCOPE_INSUFFICIENT"
+          }
+        ]
+      }
+    }
+
+    assert %Error{reason: :reauthentication_required} = decode_error(payload)
+  end
+
   test "a 401 in the body asks for re-consent too" do
     assert %Error{reason: :reauthentication_required} =
              decode_error(%{"error" => %{"code" => 401, "message" => "Request had invalid auth"}})
+  end
+
+  test "a 401 that arrives as an array of statuses asks for re-consent" do
+    assert %Error{reason: :reauthentication_required} =
+             decode_error([
+               %{"error" => %{"code" => 401, "message" => "Request had invalid auth"}}
+             ])
+  end
+
+  test "a disabled project is a plan that is unavailable, not a model that is missing" do
+    payload = %{
+      "error" => %{
+        "code" => 403,
+        "message" => "The project is disabled",
+        "details" => [
+          %{
+            "@type" => "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason" => "SERVICE_DISABLED"
+          }
+        ]
+      }
+    }
+
+    assert %Error{reason: :plan_unavailable, retryable?: false} = decode_error(payload)
+  end
+
+  test "an account with no eligible plan is reported as such" do
+    for code <- [402, 403] do
+      assert %Error{reason: :plan_unavailable} =
+               decode_error(%{"error" => %{"code" => code, "message" => "Permission denied"}})
+    end
   end
 
   test "a plain 429 stays reason-free and retryable" do
@@ -649,7 +756,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
         %{
           "event_type" => "step.delta",
           "index" => 0,
-          "delta" => %{"type" => "arguments_delta", "text" => ~s"{\"path\":"}
+          "delta" => %{"type" => "arguments_delta", "arguments" => ~s"{\"path\":"}
         },
         %{"event_type" => "step.stop", "index" => 0},
         "[DONE]"

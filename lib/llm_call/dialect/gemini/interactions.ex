@@ -25,8 +25,9 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   A plan call fails in ways an HTTP status cannot carry. This codec classifies
   them in `LlmCall.Error.reason`: `{:quota_exhausted, period}`,
-  `:model_not_on_plan`, and `:reauthentication_required`. An ordinary per-minute
-  `429` keeps the generic envelope, with no `reason` and `retryable?: true`.
+  `:model_not_on_plan`, `:reauthentication_required` and `:plan_unavailable`. An
+  ordinary per-minute `429` keeps the generic envelope, with no `reason` and
+  `retryable?: true`.
 
   Auth is the caller's: the access token is an OAuth bearer, and `headers:` on the
   client is where it goes. DPoP proofs are not minted here.
@@ -360,9 +361,9 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
        "model" => request.model,
        "store" => false,
        "stream" => request.stream,
-       "generation_config" => generation_config(request),
        "input" => encode_steps(request.messages, signature_policy(request))
      }
+     |> Helpers.maybe_put("generation_config", generation_config(request))
      |> Helpers.maybe_put("system_instruction", system_instruction(request.system))
      |> Helpers.maybe_put("tools", encode_tools(request.tools))}
   end
@@ -379,21 +380,26 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp encode_tools(specs) do
     Enum.map(specs, fn %ToolSpec{} = spec ->
-      %{
-        "type" => "function",
-        "name" => spec.name,
-        "description" => spec.description,
-        "parameters" => spec.parameters || %{}
-      }
+      %{"type" => "function", "name" => spec.name, "parameters" => spec.parameters || %{}}
+      |> Helpers.maybe_put("description", spec.description)
     end)
   end
 
   defp generation_config(%Request{} = request) do
-    %{"tool_choice" => tool_choice(request.tool_choice)}
+    %{}
+    |> Helpers.maybe_put("tool_choice", tool_choice_for(request))
     |> Helpers.maybe_put("max_output_tokens", Map.get(request.params, :max_tokens))
     |> Helpers.maybe_put("thinking_level", thinking_level(request.reasoning))
     |> Helpers.maybe_put("thinking_summaries", thinking_summaries(request.reasoning))
+    |> empty_to_nil()
   end
+
+  defp empty_to_nil(map) when map_size(map) == 0, do: nil
+  defp empty_to_nil(map), do: map
+
+  # A tool choice with no tools to choose from is noise the endpoint need not accept.
+  defp tool_choice_for(%Request{tools: []}), do: nil
+  defp tool_choice_for(%Request{tool_choice: choice}), do: tool_choice(choice)
 
   defp thinking_level(%Reasoning{effort: effort}) when effort in @efforts,
     do: Atom.to_string(effort)
@@ -448,7 +454,8 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp assistant_step(%Content.Thinking{} = thinking, _signed?, _policy) do
     step =
-      %{"type" => "thought", "summary" => [%{"type" => "text", "text" => thinking.text}]}
+      %{"type" => "thought"}
+      |> Helpers.maybe_put("summary", thought_summary(thinking.text))
       |> Helpers.maybe_put("signature", thinking.signature)
 
     {[step], signed_thought?(thinking.signature)}
@@ -468,8 +475,13 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp assistant_step(%Content.Raw{data: data}, signed?, _policy), do: {[data], signed?}
 
+  # An empty thought carries no summary; the endpoint need not accept an empty one.
+  defp thought_summary(text) do
+    if String.trim(text) == "", do: nil, else: [%{"type" => "text", "text" => text}]
+  end
+
   defp sentinel_thought do
-    %{"type" => "thought", "signature" => @signature_sentinel, "summary" => []}
+    %{"type" => "thought", "signature" => @signature_sentinel}
   end
 
   defp model_output_step(text) do
@@ -490,9 +502,9 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
       "type" => "function_result",
       "call_id" => result.call_id,
       "name" => result.name,
-      "result" => result_text(result.content),
-      "is_error" => result.is_error
+      "result" => result_text(result.content)
     }
+    |> Helpers.maybe_put("is_error", if(result.is_error, do: true))
   end
 
   defp result_text(text) when is_binary(text), do: text
@@ -579,13 +591,18 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   @impl true
   @spec decode_error(LlmCall.wire_value(), Config.t()) :: Error.t()
   def decode_error(payload, %Config{} = config) do
-    error = Helpers.decode_provider_error(payload, config, @codec, ["status"], @retryable_codes)
+    status = first_status(payload)
+    error = Helpers.decode_provider_error(status, config, @codec, ["status"], @retryable_codes)
 
     case error do
-      %Error{kind: :provider} -> with_plan_verdict(error, payload)
+      %Error{kind: :provider} -> with_plan_verdict(error, status)
       _other -> error
     end
   end
+
+  # Google's 401 and gateway 403 arrive as a JSON array of `google.rpc.Status` objects.
+  defp first_status([status | _rest]), do: status
+  defp first_status(payload), do: payload
 
   # The verdict is read only for a `:provider` failure: building the tuple eagerly would
   # run the classifiers over a payload `decode_provider_error/5` already rejected.
@@ -597,34 +614,109 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   defp plan_verdict(%{"error" => %{} = error}) do
-    message = error["message"]
-    message = if is_binary(message), do: message, else: ""
+    message = error_message(error)
+    reason = error_info_reason(error)
 
     cond do
       not_on_plan?(error, message) -> :model_not_on_plan
-      reauthentication?(error, message) -> :reauthentication_required
+      reauthentication?(error, message, reason) -> :reauthentication_required
+      plan_unavailable?(error, message, reason) -> :plan_unavailable
       true -> quota_verdict(error, message)
     end
   end
 
   defp plan_verdict(_payload), do: nil
 
-  defp not_on_plan?(error, message) do
-    zero_quota?(error) or
-      String.match?(message, ~r/upgrade your tier/i) or
-      String.match?(message, ~r/not supported for per-user quota/i)
+  defp error_message(error) do
+    case error["message"] do
+      message when is_binary(message) -> message
+      _other -> ""
+    end
   end
 
+  # Google's own classifier reads `ErrorInfo.reason`; flat bodies carry none, so the
+  # message is matched as well.
+  defp error_info_reason(error) do
+    error
+    |> details()
+    |> Enum.find_value(fn
+      %{"@type" => type, "reason" => reason} when is_binary(type) and is_binary(reason) ->
+        if String.ends_with?(type, "google.rpc.ErrorInfo"), do: reason
+
+      _detail ->
+        nil
+    end)
+  end
+
+  defp not_on_plan?(error, message) do
+    cond do
+      code_is?(error["code"], 429) ->
+        zero_limit_in_message?(message) or
+          (not allowance_message?(message) and
+             (zero_quota?(error) or upgrade_only?(message)))
+
+      code_is?(error["code"], 400) ->
+        String.match?(
+          message,
+          ~r/not supported for per-user quota|(?:isn't|aren't) supported for this request/i
+        )
+
+      true ->
+        false
+    end
+  end
+
+  # `quotaValue` is an int64, which JSON carries as a string.
   defp zero_quota?(error) do
     error
     |> violations()
-    |> Enum.any?(&(Helpers.nested(&1, ["quota", "limit"]) == 0))
+    |> Enum.any?(&zero_quota_value?(&1["quotaValue"]))
   end
 
-  defp reauthentication?(error, message) do
+  defp zero_quota_value?(value) when is_number(value), do: value == 0
+
+  defp zero_quota_value?(value) when is_binary(value) do
+    case Float.parse(String.trim(value)) do
+      {parsed, ""} -> parsed == 0
+      _other -> false
+    end
+  end
+
+  defp zero_quota_value?(_value), do: false
+
+  defp zero_limit_in_message?(message) do
+    case Regex.run(
+           ~r/rate limit exceeded(?: for model \S+)? \((?:limit: (\d+) )?(?:tokens|requests|usage|allowance) per (?:month|day)\)/i,
+           message
+         ) do
+      [_, "0"] -> true
+      _other -> false
+    end
+  end
+
+  defp allowance_message?(message),
+    do: String.match?(message, ~r/reached (?:your monthly|today's) .*?(?:allowance|limit)/i)
+
+  # A tier-upgrade text with no retry hint is Google's zero-limit answer for a model or
+  # feature outside the plan.
+  defp upgrade_only?(message) do
+    String.contains?(message, "Please upgrade your tier") and
+      not String.contains?(message, "Please retry in")
+  end
+
+  defp reauthentication?(error, message, reason) do
     error["status"] == "UNAUTHENTICATED" or
       code_is?(error["code"], 401) or
-      String.match?(message, ~r/ACCESS_TOKEN_SCOPE_INSUFFICIENT/)
+      reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" or
+      String.match?(message, ~r/ACCESS_TOKEN_SCOPE_INSUFFICIENT/) or
+      String.match?(message, ~r/insufficient authentication scopes/i)
+  end
+
+  defp plan_unavailable?(error, message, reason) do
+    reason == "SERVICE_DISABLED" or
+      String.match?(message, ~r/oauth client is not authorized/i) or
+      code_is?(error["code"], 402) or
+      code_is?(error["code"], 403)
   end
 
   defp code_is?(code, expected), do: code == expected or code == Integer.to_string(expected)
@@ -875,7 +967,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
       index: index,
       id: Helpers.id(delta["id"]),
       name: Helpers.id(delta["name"]),
-      arguments: optional_text(delta["text"] || delta["arguments"])
+      arguments: optional_text(delta["arguments"])
     }
 
     Helpers.event(:tool_call_delta, index, call, term, config)
@@ -946,19 +1038,22 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     %Error{kind: :invalid_response, message: "#{@codec}: " <> message}
   end
 
-  defp violations(error) do
+  defp details(error) do
     case error["details"] do
-      details when is_list(details) ->
-        Enum.flat_map(details, fn
-          %{"violations" => violations} when is_list(violations) ->
-            Enum.filter(violations, &is_map/1)
-
-          _detail ->
-            []
-        end)
-
-      _details ->
-        []
+      details when is_list(details) -> Enum.filter(details, &is_map/1)
+      _details -> []
     end
+  end
+
+  defp violations(error) do
+    error
+    |> details()
+    |> Enum.flat_map(fn
+      %{"violations" => violations} when is_list(violations) ->
+        Enum.filter(violations, &is_map/1)
+
+      _detail ->
+        []
+    end)
   end
 end

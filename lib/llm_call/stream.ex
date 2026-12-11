@@ -400,10 +400,10 @@ defmodule LlmCall.Stream do
   defp raise_http_error(%{status: status} = state) do
     error =
       case LlmCall.JSON.decode(state.client.config.json, state.error_body) do
-        {:ok, %{} = payload} ->
+        {:ok, payload} ->
           stream_error(state.codec.decode_error(payload, state.client.config))
 
-        _other ->
+        {:error, _reason} ->
           %Error{kind: :transport, message: error_body_message(status, state.error_body)}
       end
 

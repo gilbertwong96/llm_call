@@ -105,7 +105,7 @@ defmodule LlmCall.Fixtures.GeminiInteractions do
       %{
         "event_type" => "step.delta",
         "index" => 1,
-        "delta" => %{"type" => "arguments_delta", "text" => ~s"{\"path\":\"a.txt\"}"}
+        "delta" => %{"type" => "arguments_delta", "arguments" => ~s"{\"path\":\"a.txt\"}"}
       },
       %{"event_type" => "step.stop", "index" => 1},
       completed(),

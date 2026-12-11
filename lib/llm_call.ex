@@ -735,7 +735,11 @@ defmodule LlmCall do
       end
 
     case payload do
-      %{} = payload ->
+      nil ->
+        {:error,
+         transport_error("HTTP #{status}: body is not a JSON object", status, retry_after)}
+
+      payload ->
         case codec.decode_error(payload, client.config) do
           %Error{} = error ->
             {:error, with_status(error, status, retry_after)}
@@ -752,10 +756,6 @@ defmodule LlmCall do
                retry_after
              )}
         end
-
-      _not_an_object ->
-        {:error,
-         transport_error("HTTP #{status}: body is not a JSON object", status, retry_after)}
     end
   end
 

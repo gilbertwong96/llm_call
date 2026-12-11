@@ -67,6 +67,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and a later stop could close the wrong block.
 - An image in an assistant turn reports that images belong to a user turn, instead of
   saying it must be inline base64 when it already is.
+- `LlmCall.Dialect.Gemini.Interactions` now reads the endpoint's real error bodies.
+  Google's zero-quota signal is `quotaValue` — an int64 JSON carries as a string — not
+  the `quota.limit` this codec assumed, so a model outside the plan was classified as a
+  spent allowance and told to wait for a reset instead of to switch models.
+  `ErrorInfo.reason` is read for `ACCESS_TOKEN_SCOPE_INSUFFICIENT` and
+  `SERVICE_DISABLED`, a `400` that says the request is not supported joins the
+  per-user-quota one, a zero limit named in the message counts, and a body that arrives
+  as a JSON array of `google.rpc.Status` objects is read from its first element. A `402`,
+  a `403` with no more specific signal, and a disabled project are the new
+  `:plan_unavailable` verdict — distinct from `:model_not_on_plan`, because the account
+  has no eligible plan and switching models does not help.
+- The same codec's request body omits what the endpoint does not need: a tool's
+  `description` when it is `nil`, `is_error` on a `function_result` that did not fail, an
+  empty `summary` on a `thought`, and `generation_config` when there is nothing to
+  configure — including `tool_choice` when there are no tools. An `arguments_delta` reads
+  `arguments` rather than preferring `text`.
+- `LlmCall` and `LlmCall.Stream` hand a decoded error body to `decode_error/2` whatever
+  its shape. `LlmCall.wire_value()` already admits a list, and Google's 401 and gateway
+  403 arrive as one, so the map-only match was refusing bodies the codec contract covers.
 - A request whose `params` or `provider_options` is not a map, or whose `tools` holds
   something that is not a `LlmCall.ToolSpec`, is now refused with a `:validation` error
   instead of raising `BadMapError` or `FunctionClauseError` out of
