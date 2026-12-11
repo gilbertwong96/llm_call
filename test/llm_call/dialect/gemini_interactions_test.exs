@@ -491,6 +491,86 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
              decode_error("<html>502 Bad Gateway</html>")
   end
 
+  test "a violation that is not an object is reported, not raised on" do
+    payload = %{
+      "error" => %{
+        "code" => 429,
+        "status" => "RESOURCE_EXHAUSTED",
+        "message" => "quota",
+        "details" => [%{"violations" => ["not-a-map", 42]}]
+      }
+    }
+
+    assert %Error{kind: :provider, reason: nil} = decode_error(payload)
+  end
+
+  test "a quota field that is not an object is reported, not raised on" do
+    payload = %{
+      "error" => %{
+        "code" => 429,
+        "message" => "quota",
+        "details" => [%{"violations" => [%{"quotaId" => "PerMonth", "quota" => "zero"}]}]
+      }
+    }
+
+    # The quotaId still reads, so the period verdict survives; only the limit is unusable.
+    assert %Error{reason: {:quota_exhausted, :monthly}} = decode_error(payload)
+  end
+
+  test "an unrecognized payload with malformed details is reported, not raised on" do
+    payload = %{"error" => %{"message" => 123, "details" => [%{"violations" => ["x"]}]}}
+
+    assert %Error{kind: :invalid_response} = decode_error(payload)
+  end
+
+  test "an incomplete_details field that is not an object decodes without a verdict" do
+    payload = %{
+      "interaction" => %{
+        "id" => "i1",
+        "status" => "incomplete",
+        "incomplete_details" => "max_output_tokens",
+        "steps" => []
+      }
+    }
+
+    assert {:ok, %LlmCall.Response{stop_reason: :unknown}} =
+             Interactions.decode_response(payload, %Config{})
+  end
+
+  test "an index-less step frame keeps its payload rather than opening a block" do
+    {_state, events} =
+      run_stream([
+        %{"type" => "step.start", "step" => %{"type" => "thought"}},
+        %{
+          "type" => "step.start",
+          "step" => %{"type" => "function_call", "id" => "c1", "name" => "f"}
+        },
+        %{"type" => "step.stop", "step" => %{"id" => "c1", "name" => "f"}},
+        "[DONE]"
+      ])
+
+    # `nil` is a legal map key, so tracking both starts under it would let the stop close
+    # the wrong block. Neither opens one, and the stop has nothing to close.
+    assert Enum.map(events, & &1.type) == [:message_delta, :message_delta]
+  end
+
+  test "an image in an assistant turn says where images belong" do
+    request = %Request{
+      model: "gemini-4-hydrogen",
+      messages: [
+        %Message{
+          role: :assistant,
+          content: [%Content.Image{source: {:base64, "AAA"}, media_type: "image/png"}]
+        }
+      ]
+    }
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             Interactions.encode_request(request, %Config{})
+
+    assert message =~ "belongs to a user turn"
+  end
+
   test "step.start opens content, step.delta carries text, step.stop closes it" do
     {_state, events} =
       run_stream([

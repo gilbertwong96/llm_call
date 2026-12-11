@@ -37,3 +37,23 @@ defmodule LlmCall.TestMalformedSignerProvider do
     codecs: [chat: LlmCall.TestCodec.Fake],
     http_opts: [name: LlmCall.TestProvider.Finch]
 end
+
+defmodule LlmCall.TestThrowingSignerProvider do
+  @moduledoc "A provider whose signer throws."
+
+  use LlmCall.Provider,
+    base_url: "https://api.example.test",
+    auth: {:signer, LlmCall.TestThrowingSigner, []},
+    codecs: [chat: LlmCall.TestCodec.Fake],
+    http_opts: [name: LlmCall.TestProvider.Finch]
+end
+
+defmodule LlmCall.TestExitingSignerProvider do
+  @moduledoc "A provider whose signer exits."
+
+  use LlmCall.Provider,
+    base_url: "https://api.example.test",
+    auth: {:signer, LlmCall.TestExitingSigner, []},
+    codecs: [chat: LlmCall.TestCodec.Fake],
+    http_opts: [name: LlmCall.TestProvider.Finch]
+end

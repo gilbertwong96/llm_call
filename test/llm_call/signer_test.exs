@@ -20,10 +20,12 @@ defmodule LlmCall.SignerTest do
   alias LlmCall.TestHTTPServer, as: TestHTTP
 
   alias LlmCall.{
+    TestExitingSignerProvider,
     TestMalformedSignerProvider,
     TestRaisingSignerProvider,
     TestRewritingSignerProvider,
-    TestSignerProvider
+    TestSignerProvider,
+    TestThrowingSignerProvider
   }
 
   setup do
@@ -145,6 +147,18 @@ defmodule LlmCall.SignerTest do
     end
   end
 
+  test "a client's inspect names the signer without printing its options" do
+    signed = client(TestSignerProvider, credentials: %{private_key: "super-secret-key"})
+
+    inspected = inspect(signed)
+
+    # Which signer ran is the first thing a bug report needs; the declaration's options
+    # are the obvious place for a signing key, so they stay out.
+    assert inspected =~ "LlmCall.TestSigner"
+    refute inspected =~ "super-secret-key"
+    refute inspected =~ "declared"
+  end
+
   test "a signer that raises fails the call with a typed error" do
     respond()
 
@@ -162,6 +176,69 @@ defmodule LlmCall.SignerTest do
              LlmCall.complete(client(TestMalformedSignerProvider), request())
 
     assert message =~ "must return"
+  end
+
+  test "a lane with no body hands the signer nil, which it treats as empty bytes" do
+    respond()
+
+    encoded = %LlmCall.EncodedRequest{method: :get, path: "/assets/1"}
+
+    assert {:ok, %{status: 200}} = LlmCall.fetch(client(TestSignerProvider), encoded)
+
+    assert [sent] = TestHTTP.requests()
+
+    # The digest of no bytes. A signer that hashed something else — a re-encoded empty
+    # map, a default — would not produce it.
+    assert header(sent, "x-body-hash") ==
+             :crypto.hash(:sha256, "") |> Base.encode16(case: :lower)
+  end
+
+  test "a signer that throws fails the call with a typed error" do
+    respond()
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             LlmCall.complete(client(TestThrowingSignerProvider), request())
+
+    assert message =~ "TestThrowingSigner"
+    assert message =~ "threw"
+    assert message =~ "signer_bug"
+  end
+
+  test "a signer that exits fails the call with a typed error" do
+    respond()
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             LlmCall.complete(client(TestExitingSignerProvider), request())
+
+    assert message =~ "TestExitingSigner"
+    assert message =~ "exited"
+    assert message =~ "signer_bug"
+  end
+
+  test "a credentials function that throws is reported under its own name" do
+    respond()
+
+    signed = client(TestSignerProvider, credentials: fn -> throw(:credentials_bug) end)
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             LlmCall.complete(signed, request())
+
+    assert message =~ "the credentials function threw"
+    assert message =~ "credentials_bug"
+    refute message =~ "sign/2"
+  end
+
+  test "a credentials function that exits is reported under its own name" do
+    respond()
+
+    signed = client(TestSignerProvider, credentials: fn -> exit(:credentials_bug) end)
+
+    assert {:error, %Error{kind: :validation, message: message}} =
+             LlmCall.complete(signed, request())
+
+    assert message =~ "the credentials function exited"
+    assert message =~ "credentials_bug"
+    refute message =~ "sign/2"
   end
 
   test "a declaration whose module cannot sign is refused when the client is built" do

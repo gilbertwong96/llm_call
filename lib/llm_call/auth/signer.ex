@@ -50,7 +50,9 @@ defmodule LlmCall.Auth.Signer do
 
   Returns the request to send, which need not be the one it was given, or a typed
   error. A return that is neither is reported as a validation error naming the module,
-  so a malformed return fails one call rather than the process, and so does raising.
+  so a malformed return fails one call rather than the process — and so does raising,
+  throwing or exiting, which are the three ways BEAM code fails and none of which a
+  caller can catch from a library that returns errors.
   """
   @callback sign(LlmCall.HTTP.Request.t(), keyword()) ::
               {:ok, LlmCall.HTTP.Request.t()} | {:error, LlmCall.Error.t()}

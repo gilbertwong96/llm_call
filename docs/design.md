@@ -553,14 +553,17 @@ contract. The answers differ because the request shapes do:
 | Part | OpenAI Chat | OpenAI Responses | Anthropic Messages | Gemini GenerateContent | Gemini interactions |
 | --- | --- | --- | --- | --- | --- |
 | `Content.Text` | yes | yes | yes | yes | yes |
-| `ToolCall` | yes | yes | yes | yes | yes, but only after a signed `Content.Thinking` |
+| `ToolCall` | yes | yes | yes | yes | yes, but only after a signed `Content.Thinking` in the same turn |
 | `Content.Thinking` with `signature` and `id` | yes | yes | yes | yes | yes |
-| `Content.Thinking` with `id`, without `signature` | yes | yes | rejected | yes | rejected |
+| `Content.Thinking` with `id`, without `signature` | yes | yes | rejected | yes | yes, unless a `ToolCall` follows it in the same turn |
 | `Content.Thinking` with `signature`, without `id` | yes | rejected | yes | yes | yes |
-| `Content.Thinking` without either | yes | rejected | rejected | yes | rejected |
+| `Content.Thinking` without either | yes | rejected | rejected | yes | yes, unless a `ToolCall` follows it in the same turn |
 | `Content.Raw` | rejected | yes | yes | yes | yes |
 
 "Rejected" is a `:validation` error that names the part, never a silent drop.
+Gemini interactions rejects an unsigned thought only where the endpoint would: a
+`function_call` has to follow a `thought` carrying the model's signature, so an
+unsigned thought standing alone encodes fine and one in front of a call does not.
 OpenAI's Chat wire is a closed set, so no provider-specific block can go back in
 there; Responses takes one raw item per part as an `input` element, which needs a
 binary `"type"` inside `data` and must be JSON-encodable. A thinking block goes back

@@ -243,14 +243,14 @@ defmodule LlmCall.Provider do
               "got: #{inspect(module)}"
     end
 
-    %{module: module, opts: opts}
+    %LlmCall.Auth.Signer.Declaration{module: module, opts: opts}
   end
 
   defp signer({:sigv4, opts}, client_opts) do
     region = Keyword.get(client_opts, :region) || Keyword.fetch!(opts, :region)
     validate_region!(region)
 
-    %{
+    %LlmCall.Auth.Signer.Declaration{
       module: LlmCall.Auth.SigV4,
       opts: [service: Keyword.fetch!(opts, :service), region: region]
     }
@@ -798,8 +798,8 @@ defmodule LlmCall.Provider do
 
       key ->
         raise ArgumentError,
-              "signer options may not set #{inspect(key)}; the transport provides " <>
-                inspect(@signer_owned_keys) <> " per request"
+              "signer options may not set #{inspect(key)}; the transport owns it — " <>
+                ":query on every request, and :credentials when the client carries any"
     end
 
     :ok

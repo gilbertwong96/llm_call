@@ -597,14 +597,18 @@ defmodule LlmCall do
   defp credentials_for(credentials) do
     {:ok, resolve_credentials(credentials)}
   rescue
-    # A caller-supplied lookup that raises is the credentials' failure, not the
-    # signer's, and the message has to say so.
+    # A caller-supplied lookup that fails is the credentials' failure, not the signer's,
+    # and the message has to say so. `rescue` alone would let a `throw` or an `exit`
+    # through, and either is the same caller bug by another route.
     error ->
       {:error,
-       %Error{
-         kind: :validation,
-         message: "the credentials function raised: #{Exception.message(error)}"
-       }}
+       invalid("the credentials function raised: #{Exception.message(error)}", :validation)}
+  catch
+    :throw, value ->
+      {:error, invalid("the credentials function threw: #{inspect(value)}", :validation)}
+
+    :exit, reason ->
+      {:error, invalid("the credentials function exited: #{inspect(reason)}", :validation)}
   end
 
   defp call_signer(signer, request, framework) do
@@ -617,22 +621,28 @@ defmodule LlmCall do
 
       other ->
         {:error,
-         %Error{
-           kind: :validation,
-           message:
-             "#{inspect(signer.module)}.sign/2 must return {:ok, %LlmCall.HTTP.Request{}} " <>
-               "or {:error, %LlmCall.Error{}}, got: #{inspect(other)}"
-         }}
+         invalid(
+           "#{inspect(signer.module)}.sign/2 must return {:ok, %LlmCall.HTTP.Request{}} " <>
+             "or {:error, %LlmCall.Error{}}, got: #{inspect(other)}",
+           :validation
+         )}
     end
   rescue
     # A signer is caller-supplied code, so a bug in one fails the call instead of
-    # escaping as an exception.
+    # escaping. `rescue` alone would let a `throw` or an `exit` through.
     error ->
       {:error,
-       %Error{
-         kind: :validation,
-         message: "#{inspect(signer.module)}.sign/2 raised: #{Exception.message(error)}"
-       }}
+       invalid(
+         "#{inspect(signer.module)}.sign/2 raised: #{Exception.message(error)}",
+         :validation
+       )}
+  catch
+    :throw, value ->
+      {:error, invalid("#{inspect(signer.module)}.sign/2 threw: #{inspect(value)}", :validation)}
+
+    :exit, reason ->
+      {:error,
+       invalid("#{inspect(signer.module)}.sign/2 exited: #{inspect(reason)}", :validation)}
   end
 
   defp resolve_credentials(function) when is_function(function, 0), do: function.()

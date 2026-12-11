@@ -265,9 +265,11 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp validate_part(:user, %Content.Image{source: {:base64, data}}) when is_binary(data), do: :ok
 
-  defp validate_part(role, %Content.Image{}) do
-    Helpers.error(@codec, "image input in a #{inspect(role)} turn must be inline base64")
-  end
+  defp validate_part(:user, %Content.Image{}),
+    do: Helpers.error(@codec, "image input must be inline base64")
+
+  defp validate_part(_role, %Content.Image{}),
+    do: Helpers.error(@codec, "image input belongs to a user turn")
 
   defp validate_part(_role, %Content.File{}) do
     Helpers.error(@codec, "file input is not supported by this protocol")
@@ -307,22 +309,19 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     end
   end
 
+  # Each assistant turn starts unsigned: the endpoint wants the signature on the thought
+  # that precedes a call *within* a turn, so nothing carries across messages.
   defp first_unsigned_call(messages) do
-    messages
-    |> Enum.reduce_while({:ok, false}, fn
-      %Message{role: :assistant, content: content}, {:ok, _seen} ->
+    Enum.reduce_while(messages, :ok, fn
+      %Message{role: :assistant, content: content}, :ok ->
         case Enum.reduce_while(content, {:ok, false}, &signature_step/2) do
-          {:ok, seen} -> {:cont, {:ok, seen}}
+          {:ok, _signed?} -> {:cont, :ok}
           {:error, %Error{}} = error -> {:halt, error}
         end
 
-      _message, {:ok, _seen} ->
-        {:cont, {:ok, false}}
+      _message, :ok ->
+        {:cont, :ok}
     end)
-    |> case do
-      {:ok, _seen} -> :ok
-      {:error, %Error{}} = error -> error
-    end
   end
 
   defp signature_step(%Content.Thinking{signature: signature}, {:ok, _seen}) do
@@ -578,10 +577,18 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   def decode_error(payload, %Config{} = config) do
     error = Helpers.decode_provider_error(payload, config, @codec, ["status"], @retryable_codes)
 
-    case {error.kind, plan_verdict(payload)} do
-      {:provider, nil} -> error
-      {:provider, verdict} -> %{error | reason: verdict, retryable?: false}
+    case error do
+      %Error{kind: :provider} -> with_plan_verdict(error, payload)
       _other -> error
+    end
+  end
+
+  # The verdict is read only for a `:provider` failure: building the tuple eagerly would
+  # run the classifiers over a payload `decode_provider_error/5` already rejected.
+  defp with_plan_verdict(%Error{} = error, payload) do
+    case plan_verdict(payload) do
+      nil -> error
+      verdict -> %{error | reason: verdict, retryable?: false}
     end
   end
 
@@ -607,7 +614,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   defp zero_quota?(error) do
     error
     |> violations()
-    |> Enum.any?(&(get_in(&1, ["quota", "limit"]) == 0))
+    |> Enum.any?(&(Helpers.nested(&1, ["quota", "limit"]) == 0))
   end
 
   defp reauthentication?(error, message) do
@@ -688,43 +695,18 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     index = Helpers.index(term["index"])
     step = map_or_empty(term["step"])
     type = optional_text(step["type"])
-    data = %{data | steps: Map.put(data.steps, index, type)}
 
-    events =
-      case type do
-        "function_call" ->
-          [
-            Helpers.event(
-              :tool_call_start,
-              index,
-              %StreamDelta.ToolCall{
-                index: index,
-                id: Helpers.id(step["id"] || step["call_id"]),
-                name: Helpers.id(step["name"])
-              },
-              term,
-              config
-            )
-          ]
+    # Start and stop are correlated by index alone, and `nil` is a legal map key: two
+    # index-less starts would overwrite each other, and a later stop would close the
+    # wrong block. Without an index there is nothing to correlate, so the step keeps its
+    # payload rather than opening a block nothing can close correctly.
+    if is_nil(index) do
+      {:ok, [raw_event(step, nil, term, config)], state}
+    else
+      data = %{data | steps: Map.put(data.steps, index, type)}
 
-        type when type in @content_steps ->
-          [Helpers.event(:content_start, index, nil, term, config)]
-
-        _other ->
-          # A step type the IR cannot model keeps its payload rather than opening a
-          # content block nothing will fill.
-          [
-            Helpers.event(
-              :message_delta,
-              index,
-              %StreamDelta.Raw{data: step},
-              term,
-              config
-            )
-          ]
-      end
-
-    {:ok, events, StreamState.new(__MODULE__, data)}
+      {:ok, [start_event(type, index, step, term, config)], StreamState.new(__MODULE__, data)}
+    end
   end
 
   def decode_stream_event(
@@ -736,7 +718,14 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     index = Helpers.index(term["index"])
     delta = map_or_empty(term["delta"])
 
-    {:ok, [delta_event(delta, index, term, config)], StreamState.new(__MODULE__, data)}
+    # An index-less delta has no block to fill, for the same reason an index-less start
+    # does not open one.
+    event =
+      if is_nil(index),
+        do: raw_event(delta, nil, term, config),
+        else: delta_event(delta, index, term, config)
+
+    {:ok, [event], StreamState.new(__MODULE__, data)}
   end
 
   def decode_stream_event(
@@ -811,6 +800,29 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   def decode_stream_event(_term, _config, %StreamState{} = state), do: {:ok, [], state}
+
+  defp start_event("function_call", index, step, term, config) do
+    Helpers.event(
+      :tool_call_start,
+      index,
+      %StreamDelta.ToolCall{
+        index: index,
+        id: Helpers.id(step["id"] || step["call_id"]),
+        name: Helpers.id(step["name"])
+      },
+      term,
+      config
+    )
+  end
+
+  defp start_event(type, index, _step, term, config) when type in @content_steps,
+    do: Helpers.event(:content_start, index, nil, term, config)
+
+  defp start_event(_type, index, step, term, config), do: raw_event(step, index, term, config)
+
+  defp raw_event(payload, index, term, config) do
+    Helpers.event(:message_delta, index, %StreamDelta.Raw{data: payload}, term, config)
+  end
 
   @impl true
   @spec finish_stream(StreamState.t(), Config.t()) ::
@@ -909,7 +921,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   defp stop_reason(_interaction), do: nil
 
   defp token_reason?(interaction) do
-    case get_in(interaction, ["incomplete_details", "reason"]) do
+    case Helpers.nested(interaction, ["incomplete_details", "reason"]) do
       reason when is_binary(reason) -> String.match?(reason, ~r/token|length/i)
       _reason -> false
     end
@@ -929,8 +941,11 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     case error["details"] do
       details when is_list(details) ->
         Enum.flat_map(details, fn
-          %{"violations" => violations} when is_list(violations) -> violations
-          _detail -> []
+          %{"violations" => violations} when is_list(violations) ->
+            Enum.filter(violations, &is_map/1)
+
+          _detail ->
+            []
         end)
 
       _details ->

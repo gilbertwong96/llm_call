@@ -37,16 +37,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   leaves it `nil`, and `status` stays client-only. `LlmCall.Conformance.assert_error/2`
   now allows that shape, so an out-of-tree adapter that sets a reason for any other kind
   is still rejected.
-- `LlmCall.Client.signer` is now `nil | %{module: module(), opts: keyword()}` instead of
+- `LlmCall.Client.signer` is now `nil | LlmCall.Auth.Signer.Declaration.t()` instead of
   `nil | %{service: String.t(), region: String.t()}`. A caller that reads `client.signer`
   or hand-builds the struct has to change with it; `{:sigv4, opts}` declarations do not.
-- A signer that raises, or returns something other than `{:ok, %LlmCall.HTTP.Request{}}`
-  or `{:error, %LlmCall.Error{}}`, fails the call with a `:validation` error naming the
-  module, instead of letting the failure escape. A raising `credentials:` function is
-  reported separately, under its own name.
+  The declaration is a struct rather than a map because its two fields have different
+  exposure: `opts` — the obvious place for a signing key — stays out of `Inspect`, while
+  `module` is printed, so a log line still says which signer ran.
+- A signer that raises, throws or exits, or returns something other than
+  `{:ok, %LlmCall.HTTP.Request{}}` or `{:error, %LlmCall.Error{}}`, fails the call with a
+  `:validation` error naming the module, instead of letting the failure escape. A
+  `credentials:` function that fails any of those three ways is reported separately,
+  under its own name.
 - `LlmCall.Dialect.OpenAI.Responses.Connection` refuses a signed client with
   `{:error, :signed_websocket_unsupported}`; the atom was `:sigv4_websocket_unsupported`,
   which named one signer for what is now any of them.
+
+### Fixed
+
+- `LlmCall.Dialect.Gemini.Interactions.decode_error/2` no longer raises on a malformed
+  error body. A `details[].violations[]` element that is not an object, or a `quota`
+  field that is not one, made `get_in/2` raise out of `LlmCall.complete/3`; both now read
+  through `LlmCall.Dialect.Helpers.nested/2`, which the rest of the library already uses
+  for the same reason. The plan verdict is also read only for a `:provider` failure, so a
+  payload `decode_error/2` already rejected is not classified a second time.
+- The same codec's `decode_response/2` no longer raises when `incomplete_details` is not
+  an object; it reports `:unknown` rather than a token verdict.
+- A step frame with no usable `index` keeps its payload as a raw event instead of opening
+  a content block. `nil` is a legal map key, so two index-less starts overwrote each other
+  and a later stop could close the wrong block.
+- An image in an assistant turn reports that images belong to a user turn, instead of
+  saying it must be inline base64 when it already is.
+- A signer's `throw` or `exit` no longer escapes the call. `rescue` catches neither, and
+  the seam's promise is that caller-supplied code fails one call rather than the process.
 
 ## 0.10.0 - 2026-12-09
 

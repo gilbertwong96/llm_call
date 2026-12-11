@@ -37,17 +37,18 @@ defmodule LlmCall.Client do
           http_opts: keyword(),
           timeout: timeout(),
           config: Config.t(),
-          signer: nil | %{module: module(), opts: keyword()},
+          signer: nil | LlmCall.Auth.Signer.Declaration.t(),
           credentials: nil | map() | (-> map())
         }
 
   # `headers` holds the resolved credential: `provider.ex` turns `api_key:` into
   # `{"authorization", "Bearer …"}` before the struct is built. `query` can hold one
-  # too, because a base_url query is folded into it, `credentials` is the secret
-  # material a signer may read, and `signer.opts` is the declaration's own keyword list,
-  # which is the obvious place for a signing key. `inspect` is how a value reaches a log
-  # or a bug report, so all four are left out of it.
-  @derive {Inspect, except: [:headers, :query, :credentials, :signer]}
+  # too, because a base_url query is folded into it, and `credentials` is the secret
+  # material a signer may read. `inspect` is how a value reaches a log or a bug report,
+  # so all three are left out of it. `signer` stays: its own `Inspect` derivation keeps
+  # the declaration's options — the obvious place for a signing key — out while naming
+  # the module that ran.
+  @derive {Inspect, except: [:headers, :query, :credentials]}
 
   defstruct [
     :provider,

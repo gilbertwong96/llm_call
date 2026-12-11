@@ -6,6 +6,9 @@ defmodule LlmCall.TestSigner do
   different bodies, which is the only evidence that the signer sees the bytes that go
   on the wire, and the other headers say whether the declaration's options and the
   transport's `query` and `credentials` arrived.
+
+  A lane with no body — a media poll or a fetch — hands over `nil`, which the contract
+  says a signer has to treat as empty bytes.
   """
 
   @behaviour LlmCall.Auth.Signer
@@ -13,7 +16,7 @@ defmodule LlmCall.TestSigner do
   @impl true
   def sign(%LlmCall.HTTP.Request{} = request, opts) do
     hash =
-      :crypto.hash(:sha256, IO.iodata_to_binary(request.body))
+      :crypto.hash(:sha256, IO.iodata_to_binary(request.body || ""))
       |> Base.encode16(case: :lower)
 
     headers =
@@ -68,4 +71,31 @@ defmodule LlmCall.TestMalformedSigner do
   """
 
   def sign(%LlmCall.HTTP.Request{}, _opts), do: :nope
+end
+
+defmodule LlmCall.TestThrowingSigner do
+  @moduledoc """
+  A signer that throws.
+
+  `rescue` does not catch a throw, so a signer that uses one for control flow would
+  otherwise escape the call entirely.
+  """
+
+  @behaviour LlmCall.Auth.Signer
+
+  @impl true
+  def sign(%LlmCall.HTTP.Request{}, _opts), do: throw(:signer_bug)
+end
+
+defmodule LlmCall.TestExitingSigner do
+  @moduledoc """
+  A signer that exits.
+
+  An exit is the third way BEAM code fails, and it is not an exception either.
+  """
+
+  @behaviour LlmCall.Auth.Signer
+
+  @impl true
+  def sign(%LlmCall.HTTP.Request{}, _opts), do: exit(:signer_bug)
 end
