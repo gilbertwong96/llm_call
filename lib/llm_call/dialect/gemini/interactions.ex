@@ -600,7 +600,8 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     end
   end
 
-  # Google's 401 and gateway 403 arrive as a JSON array of `google.rpc.Status` objects.
+  # Google's 401 and gateway 403 arrive as a JSON array whose elements wrap a
+  # `google.rpc.Status` in an `error` key; the first element is the one that is read.
   defp first_status([status | _rest]), do: status
   defp first_status(payload), do: payload
 
@@ -767,7 +768,6 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
       usage: nil,
       stop_reason: nil,
       interaction_id: nil,
-      finished?: false,
       stopped?: false
     }
   end
@@ -778,8 +778,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
           | {:done, StreamState.t()}
           | {:error, Error.t()}
   def decode_stream_event("[DONE]", %Config{}, %StreamState{} = state) do
-    data = StreamState.data(state)
-    {:done, StreamState.new(__MODULE__, %{data | finished?: true})}
+    {:done, state}
   end
 
   def decode_stream_event(
@@ -801,7 +800,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     else
       data = %{data | steps: Map.put(data.steps, index, type)}
 
-      {:ok, [start_event(type, index, step, term, config)], StreamState.new(__MODULE__, data)}
+      {:ok, start_event(type, index, step, term, config), StreamState.new(__MODULE__, data)}
     end
   end
 
@@ -815,11 +814,12 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     delta = map_or_empty(term["delta"])
 
     # An index-less delta has no block to fill, for the same reason an index-less start
-    # does not open one.
+    # does not open one — and neither does an index whose block the stream never opened,
+    # or whose type is not the one this delta belongs to.
     event =
       if is_nil(index),
         do: raw_event(delta, nil, term, config),
-        else: delta_event(delta, index, term, config)
+        else: delta_event(delta, index, Map.get(data.steps, index), term, config)
 
     {:ok, [event], StreamState.new(__MODULE__, data)}
   end
@@ -865,24 +865,29 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     usage = decode_usage(interaction["usage"])
     stop_reason = stop_reason(interaction)
 
+    {closes, steps} = close_open_steps(data.steps, term, config)
+
     data = %{
       data
-      | usage: usage,
+      | steps: steps,
+        usage: usage,
         stop_reason: stop_reason,
         interaction_id: Helpers.id(interaction["id"]),
         stopped?: true
     }
 
-    events = [
-      Helpers.event(
-        :message_delta,
-        nil,
-        %StreamDelta.MessageDelta{stop_reason: stop_reason, usage: usage},
-        term,
-        config
-      ),
-      Helpers.event(:message_stop, nil, nil, term, config)
-    ]
+    events =
+      closes ++
+        [
+          Helpers.event(
+            :message_delta,
+            nil,
+            %StreamDelta.MessageDelta{stop_reason: stop_reason, usage: usage},
+            term,
+            config
+          ),
+          Helpers.event(:message_stop, nil, nil, term, config)
+        ]
 
     {:ok, events, StreamState.new(__MODULE__, data)}
   end
@@ -898,23 +903,52 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   def decode_stream_event(_term, _config, %StreamState{} = state), do: {:ok, [], state}
 
   defp start_event("function_call", index, step, term, config) do
-    Helpers.event(
-      :tool_call_start,
-      index,
-      %StreamDelta.ToolCall{
-        index: index,
-        id: Helpers.id(step["id"] || step["call_id"]),
-        name: Helpers.id(step["name"])
-      },
-      term,
-      config
-    )
+    [
+      Helpers.event(
+        :tool_call_start,
+        index,
+        %StreamDelta.ToolCall{
+          index: index,
+          id: Helpers.id(step["id"] || step["call_id"]),
+          name: Helpers.id(step["name"])
+        },
+        term,
+        config
+      )
+    ]
+  end
+
+  defp start_event("thought", index, step, term, config) do
+    [Helpers.event(:content_start, index, nil, term, config)] ++
+      start_signature(step, index, term, config)
   end
 
   defp start_event(type, index, _step, term, config) when type in @content_steps,
-    do: Helpers.event(:content_start, index, nil, term, config)
+    do: [Helpers.event(:content_start, index, nil, term, config)]
 
-  defp start_event(_type, index, step, term, config), do: raw_event(step, index, term, config)
+  defp start_event(_type, index, step, term, config), do: [raw_event(step, index, term, config)]
+
+  # `content_start` carries no delta, so a signature that arrives with the step rides the
+  # documented separate event: a `thinking_delta` whose `text` is `""`. Dropping it leaves
+  # a thought that cannot be replayed, because `validate_request/2` then refuses the call
+  # that follows it.
+  defp start_signature(step, index, term, config) do
+    case Helpers.id(step["signature"]) do
+      nil ->
+        []
+
+      signature ->
+        [
+          Helpers.event(
+            :thinking_delta,
+            index,
+            %StreamDelta.Thinking{text: "", signature: signature},
+            term,
+            config
+          )
+        ]
+    end
+  end
 
   defp raw_event(payload, index, term, config) do
     Helpers.event(:message_delta, index, %StreamDelta.Raw{data: payload}, term, config)
@@ -923,34 +957,51 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   @impl true
   @spec finish_stream(StreamState.t(), Config.t()) ::
           {:ok, [LlmCall.StreamEvent.t()], StreamState.t()} | {:error, Error.t()}
-  def finish_stream(%StreamState{} = state, %Config{} = config) do
-    data = StreamState.data(state)
-
-    cond do
-      not (data.finished? or data.stopped?) ->
-        {:error, invalid_response("stream ended without [DONE]")}
-
-      not data.stopped? ->
-        {:ok, [Helpers.event(:message_stop, nil, nil, nil, config)],
-         StreamState.new(__MODULE__, %{data | stopped?: true})}
-
-      true ->
-        {:ok, [], state}
+  def finish_stream(%StreamState{} = state, %Config{} = _config) do
+    # `interaction.completed` is the terminator, and it carries the usage, the stop
+    # reason and the id. A stream that ended without it was cut short, so reporting it
+    # as a finished turn would hand back a response with none of the three.
+    if StreamState.data(state).stopped? do
+      {:ok, [], state}
+    else
+      {:error, invalid_response("stream ended without interaction.completed")}
     end
   end
 
-  defp delta_event(%{"type" => "text"} = delta, index, term, config) do
+  # A block the endpoint never closed would reach the caller half-open. The assembler
+  # finalises pending calls on `message_stop`, but a `content_stop` still has to arrive
+  # for a content block, and a raw step opened no block to close.
+  defp close_open_steps(steps, term, config) do
+    events =
+      steps
+      |> Enum.sort()
+      |> Enum.flat_map(fn {index, type} -> close_event(type, index, term, config) end)
+
+    {events, %{}}
+  end
+
+  defp close_event("function_call", index, term, config) do
+    [Helpers.event(:tool_call_stop, index, tool_call_delta(%{}, index), term, config)]
+  end
+
+  defp close_event(type, index, term, config) when type in @content_steps do
+    [Helpers.event(:content_stop, index, nil, term, config)]
+  end
+
+  defp close_event(_type, _index, _term, _config), do: []
+
+  defp delta_event(%{"type" => "text"} = delta, index, "model_output", term, config) do
     text = optional_text(delta["text"]) || ""
     Helpers.event(:text_delta, index, %StreamDelta.Text{text: text}, term, config)
   end
 
-  defp delta_event(%{"type" => "thought_summary"} = delta, index, term, config) do
+  defp delta_event(%{"type" => "thought_summary"} = delta, index, "thought", term, config) do
     text = thought_summary_text(delta["content"])
 
     Helpers.event(:thinking_delta, index, %StreamDelta.Thinking{text: text}, term, config)
   end
 
-  defp delta_event(%{"type" => "thought_signature"} = delta, index, term, config) do
+  defp delta_event(%{"type" => "thought_signature"} = delta, index, "thought", term, config) do
     signature = Helpers.id(delta["signature"])
 
     Helpers.event(
@@ -962,7 +1013,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     )
   end
 
-  defp delta_event(%{"type" => "arguments_delta"} = delta, index, term, config) do
+  defp delta_event(%{"type" => "arguments_delta"} = delta, index, "function_call", term, config) do
     call = %StreamDelta.ToolCall{
       index: index,
       id: Helpers.id(delta["id"]),
@@ -973,9 +1024,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     Helpers.event(:tool_call_delta, index, call, term, config)
   end
 
-  defp delta_event(delta, index, term, config) do
-    Helpers.event(:message_delta, index, %StreamDelta.Raw{data: delta}, term, config)
-  end
+  # A typed delta folds into a block the stream opened, so one whose index has no block —
+  # or whose type is not that block's — would be folded into something it does not belong
+  # to. Raw keeps the payload without claiming a block.
+  defp delta_event(delta, index, _block, term, config), do: raw_event(delta, index, term, config)
 
   # The summary arrives as a content block rather than a bare string.
   defp thought_summary_text(%{"type" => "text", "text" => text}) when is_binary(text), do: text
@@ -1019,6 +1071,10 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     if token_reason?(interaction), do: :max_tokens
   end
 
+  # A status this protocol does not name is not a finished turn: the interaction reported
+  # something the three known statuses do not cover, and `:error` is the union's value for
+  # a generation that failed. An absent status is not a verdict, so it stays unknown.
+  defp stop_reason(%{"status" => status}) when is_binary(status), do: :error
   defp stop_reason(_interaction), do: nil
 
   defp token_reason?(interaction) do

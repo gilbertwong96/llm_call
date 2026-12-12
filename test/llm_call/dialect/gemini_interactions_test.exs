@@ -864,15 +864,6 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
              Interactions.finish_stream(state, %Config{})
   end
 
-  test "a terminator without an interaction still closes the message" do
-    {state, events} = run_stream(["[DONE]"])
-
-    assert events == []
-
-    assert {:ok, [%LlmCall.StreamEvent{type: :message_stop}], _state} =
-             Interactions.finish_stream(state, %Config{})
-  end
-
   test "a completed interaction is not truncated just because [DONE] never came" do
     {state, _events} =
       run_stream([
@@ -1015,5 +1006,122 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
 
     assert {:ok, %{raw: ^payload}} =
              Interactions.decode_response(payload, Config.new(capture_raw: :response))
+  end
+
+  test "a thought whose signature arrives on step.start keeps it" do
+    {_state, events} =
+      run_stream([
+        %{
+          "event_type" => "step.start",
+          "index" => 0,
+          "step" => %{"type" => "thought", "signature" => "sig-on-start"}
+        },
+        "[DONE]"
+      ])
+
+    # `content_start` carries no delta, so the signature rides the documented separate
+    # event: a `thinking_delta` whose `text` is `""`. Dropping it leaves a thought that
+    # cannot be replayed, because `validate_request/2` then refuses the call after it.
+    assert [
+             %LlmCall.StreamEvent{type: :content_start, index: 0},
+             %LlmCall.StreamEvent{
+               type: :thinking_delta,
+               delta: %{text: "", signature: "sig-on-start"}
+             }
+           ] = events
+  end
+
+  test "a stream that ends at [DONE] without interaction.completed is an error" do
+    assert {:ok, state} =
+             Interactions.init_stream(struct(text_request(), stream: true), %Config{})
+
+    assert {:ok, _events, state} =
+             Interactions.decode_stream_event(
+               %{
+                 "event_type" => "step.start",
+                 "index" => 0,
+                 "step" => %{"type" => "model_output"}
+               },
+               %Config{},
+               state
+             )
+
+    assert {:done, state} = Interactions.decode_stream_event("[DONE]", %Config{}, state)
+
+    # `interaction.completed` carries the usage, the stop reason and the id. A stream
+    # that never got it was cut short, and reporting it as a finished turn would hand
+    # back a response with none of the three.
+    assert {:error, %Error{kind: :invalid_response, message: message}} =
+             Interactions.finish_stream(state, %Config{})
+
+    assert message =~ "interaction.completed"
+  end
+
+  test "interaction.completed closes a block whose step.stop never arrived" do
+    {_state, events} =
+      run_stream([
+        %{"event_type" => "step.start", "index" => 0, "step" => %{"type" => "model_output"}},
+        %{
+          "event_type" => "interaction.completed",
+          "interaction" => %{"id" => "i1", "status" => "completed"}
+        },
+        "[DONE]"
+      ])
+
+    assert Enum.map(events, & &1.type) ==
+             [:content_start, :content_stop, :message_delta, :message_stop]
+  end
+
+  test "an interaction status this protocol does not name is an error" do
+    payload = %{"interaction" => %{"id" => "i1", "status" => "failed", "steps" => []}}
+
+    assert {:ok, %LlmCall.Response{stop_reason: :error}} =
+             Interactions.decode_response(payload, %Config{})
+  end
+
+  test "an interaction with no status at all keeps :unknown" do
+    payload = %{"interaction" => %{"id" => "i1", "steps" => []}}
+
+    assert {:ok, %LlmCall.Response{stop_reason: :unknown}} =
+             Interactions.decode_response(payload, %Config{})
+  end
+
+  test "a delta for an index that was never started stays raw" do
+    {_state, events} =
+      run_stream([
+        %{
+          "event_type" => "step.delta",
+          "index" => 3,
+          "delta" => %{"type" => "text", "text" => "Hi"}
+        },
+        "[DONE]"
+      ])
+
+    # Nothing opened index 3, so there is no block to fold a typed delta into. The
+    # payload still has to reach the caller, which is what a raw event is for.
+    assert [%LlmCall.StreamEvent{type: :message_delta, delta: %LlmCall.StreamDelta.Raw{}}] =
+             events
+  end
+
+  test "a delta whose type does not match the open block stays raw" do
+    {_state, events} =
+      run_stream([
+        %{
+          "event_type" => "step.start",
+          "index" => 0,
+          "step" => %{"type" => "function_call", "id" => "c1", "name" => "f"}
+        },
+        %{
+          "event_type" => "step.delta",
+          "index" => 0,
+          "delta" => %{"type" => "text", "text" => "Hi"}
+        },
+        "[DONE]"
+      ])
+
+    assert [
+             %LlmCall.StreamEvent{type: :tool_call_start},
+             %LlmCall.StreamEvent{type: :message_delta, delta: %LlmCall.StreamDelta.Raw{}}
+           ] = events
   end
 end
