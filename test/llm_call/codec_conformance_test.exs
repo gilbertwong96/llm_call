@@ -798,6 +798,29 @@ defmodule LlmCall.CodecConformanceTest do
       end
     end
 
+    test "rejects a transport reason on a provider verdict" do
+      # The two producers share one namespace, so a caller matching `reason` without
+      # `kind` would read a provider failure as a connection one.
+      for reason <- [
+            :econnrefused,
+            :timeout,
+            :nxdomain,
+            :disconnected,
+            :pool_timeout,
+            :exception,
+            {:unknown_pool, MyPool},
+            {:tls_alert, "bad"},
+            {:interrupted, :reconnected},
+            {:connection_exited, :normal}
+          ] do
+        error = %LlmCall.Error{kind: :provider, message: "bad", reason: reason}
+
+        assert_raise ExUnit.AssertionError, ~r/must not reuse a transport reason/, fn ->
+          LlmCall.Conformance.assert_error(error, "probe")
+        end
+      end
+    end
+
     test "rejects a non-atom, non-tuple transport reason" do
       error = %LlmCall.Error{kind: :transport, message: "boom", reason: "econnrefused"}
 

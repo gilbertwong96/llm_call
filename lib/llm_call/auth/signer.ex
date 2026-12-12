@@ -17,9 +17,12 @@ defmodule LlmCall.Auth.Signer do
       end
 
   `opts` is the declaration's keyword list, merged with the inputs the transport owns:
-  `:query`, because the query travels separately from `url`, and `:credentials` when the
-  client carries any. A declaration that tries to set either is refused when the provider
-  compiles, so the transport's values are the only ones that reach a signer.
+  `:credentials` when the client carries any, and `:query` — the query map as the caller
+  and the codec wrote it. `request.url` already carries the query, encoded for the wire,
+  so a signer that has to canonicalise it reads `:query` instead of parsing the URL: the
+  two encodings differ, and SigV4's canonical form sorts after encoding and writes a space
+  as `%20` where the URL has `+`. A declaration that tries to set either is refused when
+  the provider compiles, so the transport's values are the only ones that reach a signer.
 
   `body` is `nil` on a lane that has none — a media poll or a fetch — so a signer that
   hashes it has to treat `nil` as empty bytes.

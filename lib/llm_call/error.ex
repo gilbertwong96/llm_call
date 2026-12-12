@@ -173,7 +173,27 @@ defmodule LlmCall.Error do
   # `:transport` failure a new attempt (or a larger pool) does fix. A test drives a real
   # checkout timeout, so an upstream rewording fails rather than silently turning overload
   # back into "do not retry".
+  # The tags of the tuples the client produces for a `:transport` failure. A codec's
+  # verdict shares the `reason` namespace with them, so conformance refuses a `:provider`
+  # verdict that names one.
+  @transport_reason_tags [
+    :unknown_pool,
+    :exception,
+    :tls_alert,
+    :interrupted,
+    :connection_exited
+  ]
+
   @pool_checkout_sentence "unable to provide a connection within the timeout"
+
+  @doc false
+  @spec transport_reason?(term()) :: boolean()
+  def transport_reason?(reason) when reason in @transient_reasons, do: true
+  def transport_reason?(reason) when reason in @http2_transient_reasons, do: true
+  def transport_reason?(:pool_timeout), do: true
+  def transport_reason?(:exception), do: true
+  def transport_reason?({tag, _value}) when tag in @transport_reason_tags, do: true
+  def transport_reason?(_reason), do: false
 
   @doc false
   @spec from_transport(term()) :: t()

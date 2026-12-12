@@ -582,10 +582,12 @@ defmodule LlmCall do
 
   defp signed(%Client{signer: signer, credentials: credentials}, request, query) do
     with {:ok, resolved} <- credentials_for(credentials) do
-      # The transport owns these two: the query travels separately from `url`, and the
-      # credentials are the caller's, resolved per request so a short-lived secret is
-      # fresh. `merge/2` puts them last, and a declaration that tries to set either is
-      # refused when the provider compiles, so the framework's values are the only ones.
+      # The transport owns these two: the credentials are the caller's, resolved per
+      # request so a short-lived secret is fresh, and the query is the map a signer
+      # canonicalises from — `url` already carries it encoded for the wire, in a form no
+      # signer should have to parse back. `merge/2` puts them last, and a declaration
+      # that tries to set either is refused when the provider compiles, so the
+      # framework's values are the only ones.
       framework = [query: query] ++ if(resolved, do: [credentials: resolved], else: [])
 
       call_signer(signer, request, framework)

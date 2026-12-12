@@ -138,6 +138,11 @@ defmodule LlmCall.Conformance do
     assert is_nil(reason) or is_atom(reason) or is_tuple(reason),
            "#{label} provider error reason must be an atom, a tuple or nil, " <>
              "got: #{inspect(reason)}"
+
+    refute Error.transport_reason?(reason),
+           "#{label} must not reuse a transport reason for a provider verdict: a caller " <>
+             "matching reason without kind would read it as a connection failure, " <>
+             "got: #{inspect(reason)}"
   end
 
   defp assert_codec_reason(%Error{kind: kind, reason: reason}, label) do
