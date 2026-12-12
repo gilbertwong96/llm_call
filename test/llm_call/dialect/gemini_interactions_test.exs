@@ -370,6 +370,41 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     refute Interactions.capabilities(%Request{}, %Config{}).builtin_tools
   end
 
+  test "a tool schema Gemini cannot express is refused here, not by the endpoint" do
+    # The same subset `GenerateContent` enforces: this endpoint is the same host and the
+    # same `v1beta`, so a schema that one would refuse is not one to send from the other.
+    for parameters <- [
+          %{"additionalProperties" => false},
+          %{"type" => "object", "properties" => %{"a" => %{"type" => "string"}}},
+          %{"$ref" => "#/x"},
+          %{"oneOf" => []},
+          %{"const" => 1},
+          %{"not" => %{}},
+          "not a map"
+        ] do
+      spec = %LlmCall.ToolSpec{name: "f", parameters: parameters}
+
+      assert {:error, %Error{kind: :validation, message: message}} =
+               Interactions.validate_request(struct(text_request(), tools: [spec]), %Config{}),
+             "expected #{inspect(parameters)} to be refused"
+
+      assert message =~ "gemini_interactions"
+    end
+  end
+
+  test "a tool schema in Gemini's dialect is accepted" do
+    parameters = %{
+      "type" => "OBJECT",
+      "properties" => %{"city" => %{"type" => "STRING"}},
+      "required" => ["city"]
+    }
+
+    spec = %LlmCall.ToolSpec{name: "f", parameters: parameters}
+
+    assert %{"parameters" => ^parameters} =
+             encode(struct(text_request(), tools: [spec])).body["tools"] |> hd()
+  end
+
   test "an output modality the protocol does not carry is refused" do
     assert {:error, %Error{kind: :validation}} =
              Interactions.validate_request(

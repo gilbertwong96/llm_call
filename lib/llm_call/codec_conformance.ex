@@ -1297,8 +1297,15 @@ defmodule LlmCall.Codec.Conformance do
 
   defp json_schema(codec), do: {:json_schema, "result", minimal_schema(codec), nil}
 
-  defp minimal_schema(LlmCall.Dialect.Gemini.GenerateContent), do: %{"type" => "OBJECT"}
-  defp minimal_schema(_codec), do: %{"type" => "object"}
+  # The smallest schema the codec's own dialect accepts. Read through the same mapping
+  # that projects a `tool_call` module, so a second codec in one dialect cannot be
+  # forgotten here.
+  defp minimal_schema(codec) do
+    case LlmCall.Tools.projection(codec.info().protocol) do
+      :gemini -> %{"type" => "OBJECT"}
+      _dialect -> %{"type" => "object"}
+    end
+  end
 
   defp with_field(request, field, value), do: Map.put(request, field, value)
 

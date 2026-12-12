@@ -117,10 +117,17 @@ defmodule LlmCall.Tools do
     end
   end
 
+  # Which dialect a `tool_call` module is projected into. The conformance harness asks
+  # this too: a codec that declares `tools: true` has to accept the smallest schema its
+  # own dialect allows, and the harness cannot hard-code one per module without
+  # repeating this mapping.
+  @doc false
   @spec projection(atom()) :: :openai | :gemini | :neutral
-  defp projection(:gemini_generate_content), do: :gemini
-  defp projection(protocol) when protocol in [:openai_chat, :openai_responses], do: :openai
-  defp projection(_protocol), do: :neutral
+  def projection(protocol) when protocol in [:gemini_generate_content, :gemini_interactions],
+    do: :gemini
+
+  def projection(protocol) when protocol in [:openai_chat, :openai_responses], do: :openai
+  def projection(_protocol), do: :neutral
 
   defp specs_for(module, strict, codec) do
     case projection(codec.info().protocol) do

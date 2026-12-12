@@ -65,6 +65,34 @@ defmodule LlmCall.ToolsTest do
     assert declaration["parameters"]["type"] == "OBJECT"
   end
 
+  test "both Gemini protocols project a tool_call module to the same dialect" do
+    # `interactions` is a second request dialect for the same vendor's tools, so the
+    # projection has to match: the neutral schema carries `additionalProperties` and
+    # lowercase types, both of which Gemini refuses.
+    request = %LlmCall.Request{
+      model: "gemini-4-hydrogen",
+      messages: [user_message()],
+      params: %{max_tokens: 2048},
+      tools: [Weather]
+    }
+
+    assert {:ok, %LlmCall.EncodedRequest{body: body}} =
+             LlmCall.encode(LlmCall.Dialect.Gemini.Interactions, request, %LlmCall.Config{})
+
+    [tool | _] = body["tools"]
+    assert tool["parameters"]["type"] == "OBJECT"
+    refute Map.has_key?(tool["parameters"], "additionalProperties")
+
+    assert {:ok, [%LlmCall.ToolSpec{parameters: projected} | _rest]} =
+             LlmCall.Tools.expand([Weather], LlmCall.Dialect.Gemini.Interactions)
+
+    assert {:ok, _encoded} =
+             LlmCall.Dialect.Gemini.GenerateContent.encode_request(
+               %{request | tools: [%LlmCall.ToolSpec{name: "f", parameters: projected}]},
+               %LlmCall.Config{}
+             )
+  end
+
   test "OpenAI takes the function map and leaves strict to ToolSpec" do
     request = %LlmCall.Request{model: "gpt-4o", messages: [user_message()], tools: [Weather]}
 

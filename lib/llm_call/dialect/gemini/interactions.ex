@@ -249,7 +249,9 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   defp validate_tool_spec(%ToolSpec{kind: :function, name: name} = spec)
        when is_binary(name) and name != "" do
-    with :ok <- validate_tool_strict(spec), do: validate_tool_options(spec)
+    with :ok <- validate_tool_strict(spec),
+         :ok <- validate_tool_options(spec),
+         do: LlmCall.Dialect.Gemini.Schema.validate_tool(spec, @codec)
   end
 
   defp validate_tool_spec(%ToolSpec{name: name}) do
