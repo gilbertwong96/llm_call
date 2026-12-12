@@ -78,14 +78,17 @@ defmodule LlmCall.Error do
   it `nil` otherwise. `LlmCall.Dialect.Gemini.Interactions` is the reference for
   that: `{:quota_exhausted, :monthly | :per_30_days | :weekly | :daily}`,
   `:model_not_on_plan`, `:reauthentication_required` and `:plan_unavailable`. Those
-  are five failures a caller has to tell apart. Two of them share `429` and the
+  are four failures a caller has to tell apart. Two of them share `429` and the
   provider string `RESOURCE_EXHAUSTED`, so neither `status` nor `code` separates a
   spent monthly allowance from a per-minute limit; the others arrive under `400`,
   `401`, `402` and `403`, where the message alone distinguishes them. A codec still
   leaves `status` alone; the client sets that, and a failure that has a status but
   no codec verdict keeps `reason: nil`. A codec's verdict shares the namespace with
   the transport's, so an adapter must not reuse a transport reason: a caller matching
-  `reason` without `kind` would read a provider failure as a connection one.
+  `reason` without `kind` would read a provider failure as a connection one. A verdict
+  also takes over `retryable?`: the client stops unioning the status in once `reason`
+  is set, so a codec that classifies a failure a new attempt could fix has to say so
+  in `retryable?` itself.
   """
 
   @typedoc """

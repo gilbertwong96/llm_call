@@ -89,7 +89,10 @@ defmodule LlmCall.Conformance do
   canonical `code` cannot carry — a protocol's own classification, such as a plan
   failure — and must leave it `nil` for every other kind. The two share one
   namespace, so an adapter must not reuse a transport reason: a caller matching
-  `reason` without `kind` would read a provider failure as a connection one.
+  `reason` without `kind` would read a provider failure as a connection one. A verdict
+  also takes over `retryable?`: the client stops unioning the status in once `reason`
+  is set, so a codec that classifies a failure a new attempt could fix has to set
+  `retryable?: true` itself.
   """
   @spec assert_error(Error.t() | term(), String.t()) :: :ok
   def assert_error(%Error{} = error, label) do

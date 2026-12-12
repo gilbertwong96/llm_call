@@ -819,7 +819,7 @@ A codec sets it only for a `:provider` verdict its own wire carries that `code`
 cannot name, and leaves it `nil` for every other kind. `Gemini.Interactions` is
 the reference: `{:quota_exhausted, :monthly | :per_30_days | :weekly | :daily}`,
 `:model_not_on_plan`, `:reauthentication_required` and `:plan_unavailable`. Those
-are five failures a caller has to tell apart. Two of them share `429` and the
+are four failures a caller has to tell apart. Two of them share `429` and the
 provider string `RESOURCE_EXHAUSTED`, so neither `status` nor `code` separates a
 spent monthly allowance from a per-minute limit; the others arrive under `400`,
 `401`, `402` and `403`, where the message alone distinguishes them. A `:validation`
