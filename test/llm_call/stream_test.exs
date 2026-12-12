@@ -195,6 +195,19 @@ defmodule LlmCall.StreamTest do
     assert %Error{status: 404, retryable?: false} = HTTP.Error.error(exception)
   end
 
+  test "a null error body is a transport error, as it is off the stream path" do
+    # `null` decodes to `nil`, which carries nothing for a codec to classify. The
+    # non-streaming path reports that as a transport error keeping the status; the
+    # stream path has to agree, or the same response reads as two different failures.
+    TestHTTP.put_events([{:status, 400}, {:data, "null"}])
+
+    assert {:ok, stream} = LlmCall.stream(client(), request())
+
+    exception = assert_raise HTTP.Error, fn -> Enum.to_list(stream) end
+    assert %Error{kind: :transport, status: 400, message: message} = HTTP.Error.error(exception)
+    assert message =~ "body is not a JSON object"
+  end
+
   test "a payload that is not JSON names the payload and the decoder reason" do
     # A truncated fragment is the realistic case: the stream was cut, or a gateway
     # injected its own body. Neither is diagnosable from "is not JSON" alone.

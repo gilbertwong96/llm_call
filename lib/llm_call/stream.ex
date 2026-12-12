@@ -398,13 +398,22 @@ defmodule LlmCall.Stream do
   end
 
   defp raise_http_error(%{status: status} = state) do
-    error =
+    # `null` decodes to `nil`, which carries nothing for a codec to classify, so it takes
+    # the same branch a body that is not JSON at all takes — exactly as `decode_failure/3`
+    # does off the stream path. A codec still sees every other shape.
+    payload =
       case LlmCall.JSON.decode(state.client.config.json, state.error_body) do
-        {:ok, payload} ->
-          stream_error(state.codec.decode_error(payload, state.client.config))
+        {:ok, term} -> term
+        {:error, _reason} -> nil
+      end
 
-        {:error, _reason} ->
+    error =
+      case payload do
+        nil ->
           %Error{kind: :transport, message: error_body_message(status, state.error_body)}
+
+        payload ->
+          stream_error(state.codec.decode_error(payload, state.client.config))
       end
 
     retry_after = HTTP.retry_after_ms(state.headers)
