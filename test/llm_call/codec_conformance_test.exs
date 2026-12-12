@@ -282,7 +282,13 @@ defmodule LlmCall.CodecConformanceTest do
        "/v1beta/models/gemini-2.5-pro:generateContent",
        LlmCall.Fixtures.GeminiGenerateContent.error_payload(),
        LlmCall.Fixtures.GeminiGenerateContent.text_chunks(),
-       LlmCall.Fixtures.GeminiGenerateContent.tool_chunks()}
+       LlmCall.Fixtures.GeminiGenerateContent.tool_chunks()},
+      {LlmCall.Dialect.Gemini.Interactions, "gemini-4-hydrogen",
+       LlmCall.Fixtures.GeminiInteractions.text_response(),
+       "/v1beta/interactions:createPerUserQuota",
+       LlmCall.Fixtures.GeminiInteractions.error_payload(),
+       LlmCall.Fixtures.GeminiInteractions.text_chunks(),
+       LlmCall.Fixtures.GeminiInteractions.tool_chunks()}
     ]
   end
 
@@ -407,7 +413,8 @@ defmodule LlmCall.CodecConformanceTest do
       {LlmCall.Dialect.OpenAI.Chat, request("gpt-4o", false)},
       {LlmCall.Dialect.OpenAI.Responses, request("gpt-4.1", false)},
       {LlmCall.Dialect.Anthropic.Messages, request("claude-sonnet-4-5", false)},
-      {LlmCall.Dialect.Gemini.GenerateContent, request("gemini-2.5-pro", false)}
+      {LlmCall.Dialect.Gemini.GenerateContent, request("gemini-2.5-pro", false)},
+      {LlmCall.Dialect.Gemini.Interactions, request("gemini-4-hydrogen", false)}
     ]
   end
 
@@ -451,6 +458,22 @@ defmodule LlmCall.CodecConformanceTest do
     [
       text: :ok,
       tool_call: :ok,
+      thinking: :ok,
+      thinking_without_signature: :ok,
+      thinking_without_id: :ok,
+      thinking_without_signature_or_id: :ok,
+      raw: :ok
+    ]
+  end
+
+  defp replay_expectations(LlmCall.Dialect.Gemini.Interactions) do
+    # A `function_call` needs a signed thought before it in the same turn, and this
+    # harness replays one part at a time, so a bare call is the case it refuses. The
+    # contextual half — a call after a signed thought encodes — is not expressible in
+    # `:ok` / `:rejected` and stays with the codec's own suite.
+    [
+      text: :ok,
+      tool_call: :rejected,
       thinking: :ok,
       thinking_without_signature: :ok,
       thinking_without_id: :ok,
