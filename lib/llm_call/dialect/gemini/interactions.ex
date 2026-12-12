@@ -50,6 +50,13 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   @retryable_codes ~w(RESOURCE_EXHAUSTED UNAVAILABLE INTERNAL DEADLINE_EXCEEDED)
 
+  @content_filter_reasons ~w(SAFETY RECITATION LANGUAGE BLOCKLIST PROHIBITED_CONTENT SPII
+                             IMAGE_SAFETY IMAGE_PROHIBITED_CONTENT IMAGE_RECITATION ESCALATION)
+
+  @failed_generation_reasons ~w(MALFORMED_FUNCTION_CALL UNEXPECTED_TOOL_CALL TOO_MANY_TOOL_CALLS
+                                MISSING_THOUGHT_SIGNATURE MALFORMED_RESPONSE NO_IMAGE
+                                IMAGE_OTHER PUP_LIMITED_DISABLED)
+
   @impl true
   @spec info() :: LlmCall.Codec.Info.t()
   def info do
@@ -519,7 +526,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
        %Response{
          id: Helpers.id(interaction["id"]),
          content: content,
-         stop_reason: stop_reason(interaction) || :unknown,
+         stop_reason: stop_reason(interaction),
          usage: decode_usage(interaction["usage"]),
          raw: Helpers.capture_response(config, payload)
        }}
@@ -837,7 +844,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
     case closing do
       "function_call" ->
-        call = tool_call_delta(step, index)
+        call = tool_call_delta(step, index, config)
 
         events =
           closing_delta(step, index, call, term, config) ++
@@ -898,6 +905,12 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
 
   def decode_stream_event(%{"error" => %{}} = term, %Config{} = config, %StreamState{}) do
     {:error, decode_error(term, config)}
+  end
+
+  # A frame this codec does not name still has to reach the caller: a new `event_type`, or
+  # one spelled differently than the ones above, would otherwise vanish with no trace.
+  def decode_stream_event(%{} = term, %Config{} = config, %StreamState{} = state) do
+    {:ok, [raw_event(term, nil, term, config)], state}
   end
 
   def decode_stream_event(_term, _config, %StreamState{} = state), do: {:ok, [], state}
@@ -981,7 +994,7 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   end
 
   defp close_event("function_call", index, term, config) do
-    [Helpers.event(:tool_call_stop, index, tool_call_delta(%{}, index), term, config)]
+    [Helpers.event(:tool_call_stop, index, tool_call_delta(%{}, index, config), term, config)]
   end
 
   defp close_event(type, index, term, config) when type in @content_steps do
@@ -1041,14 +1054,29 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
     end
   end
 
-  defp tool_call_delta(step, index) do
+  defp tool_call_delta(step, index, config) do
     %StreamDelta.ToolCall{
       index: index,
       id: Helpers.id(step["id"] || step["call_id"]),
       name: Helpers.id(step["name"]),
-      arguments: optional_text(step["arguments"])
+      arguments: arguments_text(step["arguments"], config)
     }
   end
+
+  # A call delivered whole on `step.stop` carries its arguments as the object the
+  # non-streaming decoder reads, and `StreamDelta.ToolCall.arguments` is the JSON text
+  # the assembler parses back. Encoding here keeps one wire shape for both paths; a
+  # value that will not encode is left out rather than sent as something unparsable.
+  defp arguments_text(value, _config) when is_binary(value), do: value
+
+  defp arguments_text(%{} = value, %Config{} = config) do
+    case LlmCall.JSON.encode(config.json, value) do
+      {:ok, json} -> json
+      _other -> nil
+    end
+  end
+
+  defp arguments_text(_value, _config), do: nil
 
   defp decode_usage(%{} = wire) do
     usage = %Usage{
@@ -1068,19 +1096,33 @@ defmodule LlmCall.Dialect.Gemini.Interactions do
   defp stop_reason(%{"status" => "requires_action"}), do: :tool_calls
 
   defp stop_reason(%{"status" => "incomplete"} = interaction) do
-    if token_reason?(interaction), do: :max_tokens
+    incomplete_reason(interaction)
   end
 
   # A status this protocol does not name is not a finished turn: the interaction reported
   # something the three known statuses do not cover, and `:error` is the union's value for
   # a generation that failed. An absent status is not a verdict, so it stays unknown.
   defp stop_reason(%{"status" => status}) when is_binary(status), do: :error
-  defp stop_reason(_interaction), do: nil
+  defp stop_reason(_interaction), do: :unknown
 
-  defp token_reason?(interaction) do
+  # `incomplete_details.reason` is this endpoint's own vocabulary, which no document
+  # pins down, so the families are the ones `generateContent`'s `finishReason` names.
+  # A reason outside them is no verdict at all, which is what `:unknown` is for.
+  defp incomplete_reason(interaction) do
     case Helpers.nested(interaction, ["incomplete_details", "reason"]) do
-      reason when is_binary(reason) -> String.match?(reason, ~r/token|length/i)
-      _reason -> false
+      reason when is_binary(reason) -> classify_incomplete(reason)
+      _reason -> :unknown
+    end
+  end
+
+  defp classify_incomplete(reason) do
+    normalized = String.upcase(reason)
+
+    cond do
+      String.match?(reason, ~r/token|length/i) -> :max_tokens
+      normalized in @content_filter_reasons -> :content_filter
+      normalized in @failed_generation_reasons -> :error
+      true -> :unknown
     end
   end
 

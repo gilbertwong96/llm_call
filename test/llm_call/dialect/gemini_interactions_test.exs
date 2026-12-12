@@ -826,7 +826,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
            ] = events
   end
 
-  test "requires_action stops with tool calls and incomplete without a cause says nothing" do
+  test "requires_action stops with tool calls and incomplete without a cause is unknown" do
     assert {_state, [%{delta: %{stop_reason: :tool_calls}}, %{type: :message_stop}]} =
              run_stream([
                %{
@@ -835,7 +835,7 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
                }
              ])
 
-    assert {_state, [%{delta: %{stop_reason: nil}}, %{type: :message_stop}]} =
+    assert {_state, [%{delta: %{stop_reason: :unknown}}, %{type: :message_stop}]} =
              run_stream([
                %{
                  "event_type" => "interaction.completed",
@@ -1122,6 +1122,101 @@ defmodule LlmCall.Dialect.GeminiInteractionsTest do
     assert [
              %LlmCall.StreamEvent{type: :tool_call_start},
              %LlmCall.StreamEvent{type: :message_delta, delta: %LlmCall.StreamDelta.Raw{}}
+           ] = events
+  end
+
+  test "an incomplete interaction that names a content-policy cause stops at a content filter" do
+    for reason <- ~w(SAFETY RECITATION LANGUAGE BLOCKLIST PROHIBITED_CONTENT SPII) do
+      interaction = %{
+        "id" => "i1",
+        "status" => "incomplete",
+        "steps" => [],
+        "incomplete_details" => %{"reason" => reason}
+      }
+
+      assert {:ok, %LlmCall.Response{stop_reason: :content_filter}} =
+               Interactions.decode_response(%{"interaction" => interaction}, %Config{})
+
+      assert {_state, [%{delta: %{stop_reason: :content_filter}}, %{type: :message_stop}]} =
+               run_stream([
+                 %{"event_type" => "interaction.completed", "interaction" => interaction}
+               ])
+    end
+  end
+
+  test "an incomplete interaction that names a failed generation is an error" do
+    for reason <- ~w(MALFORMED_FUNCTION_CALL UNEXPECTED_TOOL_CALL TOO_MANY_TOOL_CALLS) do
+      interaction = %{
+        "id" => "i1",
+        "status" => "incomplete",
+        "steps" => [],
+        "incomplete_details" => %{"reason" => reason}
+      }
+
+      assert {:ok, %LlmCall.Response{stop_reason: :error}} =
+               Interactions.decode_response(%{"interaction" => interaction}, %Config{})
+
+      assert {_state, [%{delta: %{stop_reason: :error}}, %{type: :message_stop}]} =
+               run_stream([
+                 %{"event_type" => "interaction.completed", "interaction" => interaction}
+               ])
+    end
+  end
+
+  test "an incomplete interaction with no cause reads as unknown on both paths" do
+    interaction = %{"id" => "i1", "status" => "incomplete", "steps" => []}
+
+    assert {:ok, %LlmCall.Response{stop_reason: :unknown}} =
+             Interactions.decode_response(%{"interaction" => interaction}, %Config{})
+
+    assert {_state, [%{delta: %{stop_reason: :unknown}}, %{type: :message_stop}]} =
+             run_stream([
+               %{"event_type" => "interaction.completed", "interaction" => interaction}
+             ])
+  end
+
+  test "a call delivered whole on step.stop keeps its object arguments" do
+    {_state, events} =
+      run_stream([
+        %{
+          "event_type" => "step.start",
+          "index" => 0,
+          "step" => %{"type" => "function_call", "id" => "call_1", "name" => "read"}
+        },
+        %{
+          "event_type" => "step.stop",
+          "index" => 0,
+          "step" => %{
+            "type" => "function_call",
+            "id" => "call_1",
+            "name" => "read",
+            "arguments" => %{"path" => "a.txt"}
+          }
+        },
+        "[DONE]"
+      ])
+
+    assert [
+             %LlmCall.StreamEvent{type: :tool_call_start},
+             %LlmCall.StreamEvent{type: :tool_call_delta, delta: %{arguments: arguments}},
+             %LlmCall.StreamEvent{type: :tool_call_stop}
+           ] = events
+
+    assert {:ok, %{"path" => "a.txt"}} = LlmCall.JSON.decode(%Config{}.json, arguments)
+  end
+
+  test "an event type the codec does not model arrives as raw, never as silence" do
+    {_state, events} =
+      run_stream([
+        %{"event_type" => "step.thought", "index" => 0, "thought" => %{"text" => "hm"}},
+        "[DONE]"
+      ])
+
+    assert [
+             %LlmCall.StreamEvent{
+               type: :message_delta,
+               delta: %LlmCall.StreamDelta.Raw{data: %{"event_type" => "step.thought"}}
+             }
            ] = events
   end
 end
