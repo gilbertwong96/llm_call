@@ -308,4 +308,12 @@ defmodule LlmCall.SignerTest do
       """)
     end
   end
+
+  test "api_key: is refused for an auth shape that does not read it" do
+    # The key would be dropped without a word, and the request would go out with only
+    # the signer's credential — or with none at all, when the signer reads none.
+    assert_raise ArgumentError, ~r/api_key is not read by a signer/, fn ->
+      client(TestSignerProvider, api_key: "sk-test")
+    end
+  end
 end

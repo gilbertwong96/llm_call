@@ -719,8 +719,8 @@ defmodule LlmCall.Provider do
   defp auth_headers(:bearer, key), do: [{"authorization", "Bearer #{require_key(key)}"}]
   defp auth_headers(:x_api_key, key), do: [{"x-api-key", require_key(key)}]
   defp auth_headers({:header, name}, key), do: [{name, require_key(key)}]
-  defp auth_headers({:sigv4, _opts}, _key), do: []
-  defp auth_headers({:signer, _module, _opts}, _key), do: []
+  defp auth_headers({:sigv4, _opts}, key), do: refuse_api_key!(key, ":sigv4 auth")
+  defp auth_headers({:signer, _module, _opts}, key), do: refuse_api_key!(key, "a signer")
 
   defp auth_headers({module, function}, key) when is_atom(module) and is_atom(function) do
     apply(module, function, [require_key(key)])
@@ -734,6 +734,15 @@ defmodule LlmCall.Provider do
 
   defp require_key(other) do
     raise ArgumentError, "api_key must be a string, got: #{inspect(other)}"
+  end
+
+  # An auth shape that reads no key would drop `api_key:` without a word, and the request
+  # would go out with only the signer's credential — or with none at all, when the signer
+  # reads none. `credentials:` is where a signer looks.
+  defp refuse_api_key!(nil, _auth), do: []
+
+  defp refuse_api_key!(_key, auth) do
+    raise ArgumentError, "api_key is not read by #{auth}; pass credentials: instead"
   end
 
   defp required_literal!(opts, key, caller) do
